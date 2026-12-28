@@ -1,7 +1,8 @@
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.97";
+const APP_VERSION = "1.98";
+const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
 
@@ -50,6 +51,14 @@ const pendingJoin = () => { try { return localStorage.getItem("wl-join") || ""; 
 const clearJoin = () => { try { localStorage.removeItem("wl-join"); } catch (e) {} };
 
 // ---------- AUTH ----------
+// Bot protection (v1.98): Cloudflare Turnstile, only when a site key is set
+function mountCaptcha() {
+  const go = () => { const el = $("cfBox"); if (!el || !window.turnstile) return; el.innerHTML = ""; S.cf = window.turnstile.render(el, { sitekey: TURNSTILE_SITE, theme: "dark", callback: t => { S.cfTok = t; }, "expired-callback": () => { S.cfTok = null; } }); };
+  if (window.turnstile) return go();
+  if (!document.getElementById("cfjs")) { const sc = document.createElement("script"); sc.id = "cfjs"; sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; sc.async = true; sc.onload = go; document.head.appendChild(sc); } else setTimeout(go, 500);
+}
+const captcha = async () => TURNSTILE_SITE ? S.cfTok || null : null;
+function captchaReset() { S.cfTok = null; try { window.turnstile && S.cf != null && window.turnstile.reset(S.cf); } catch (e) {} }
 function rAuth(mode = "in", msg = "") {
   $("fab").hidden = true; $("topRight").innerHTML = "";
   const code = pendingJoin();
@@ -65,26 +74,30 @@ function rAuth(mode = "in", msg = "") {
     ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" autocomplete="name" required>
     <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>` : ""}
     <label for="aEmail">Email</label><input id="aEmail" type="email" autocomplete="email" required>
-    <label for="aPass">Password</label><input id="aPass" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="6" required>
+    <label for="aPass">Password</label><input id="aPass" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : 8}" required>${mode === "up" ? `<p class="small dim" style="margin:4px 0 0">At least 8 characters.</p>` : ""}
+    ${TURNSTILE_SITE ? `<div id="cfBox" style="margin-top:12px;min-height:65px"></div>` : ""}
     <p class="err" id="aErr" aria-live="polite">${esc(msg)}</p>
     <button class="btn full" id="aBtn">${mode === "in" ? "Sign in" : "Create account"}</button>
     ${mode === "in" ? `<button type="button" class="link" data-act="forgot">Forgot password?</button>` : ""}
   </form>
   <p class="small dim" style="text-align:center;margin-top:16px">Are you a coach? <a href="coaches.html" style="color:var(--ink)">See what WhiteLight does for coaches</a></p>`;
+  if (TURNSTILE_SITE) mountCaptcha();
   $("authForm").onsubmit = async e => {
     e.preventDefault(); const email = $("aEmail").value.trim(), password = $("aPass").value, btn = $("aBtn");
-    if (!email || password.length < 6) { $("aErr").textContent = "Enter your email and a password of at least 6 characters."; return; }
+    const minLen = mode === "in" ? 6 : 8;
+    if (!email || password.length < minLen) { $("aErr").textContent = `Enter your email and a password of at least ${minLen} characters.`; return; }
+    const captchaToken = await captcha(); if (TURNSTILE_SITE && !captchaToken) { $("aErr").textContent = "Please complete the check above."; return; }
     btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
     try {
       if (mode === "in") {
-        const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw error;
+        const { error } = await sb.auth.signInWithPassword({ email, password, options: captchaToken ? { captchaToken } : undefined }); captchaReset(); if (error) throw error;
       } else {
         const name = $("aName").value.trim(); if (!name) throw new Error("Enter your name.");
-        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete" }, emailRedirectTo: location.origin + location.pathname } });
+        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete" }, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }); captchaReset();
         if (error) throw error;
         if (!data.session) { rAuth("in", ""); $("main").insertAdjacentHTML("afterbegin", `<div class="card" style="margin-bottom:14px;border-color:#fff"><b>Check your email</b><p class="muted" style="margin:4px 0 0">We sent a link to ${esc(email)}. Tap it to confirm, then sign in here.</p></div>`); return; }
       }
-    } catch (err) { $("aErr").textContent = err.message || "Couldn't sign in."; btn.disabled = false; btn.textContent = mode === "in" ? "Sign in" : "Create account"; }
+    } catch (err) { captchaReset(); $("aErr").textContent = err.message || "Couldn't sign in."; btn.disabled = false; btn.textContent = mode === "in" ? "Sign in" : "Create account"; }
   };
 }
 
@@ -1097,6 +1110,7 @@ function planCardHTML() {
   const st = t.license_status, paid = t.license_key && lim > 3, pct = Math.min(100, n / lim * 100);
   return `<div class="card"><div class="row sp"><b>${paid ? esc(t.license_tier || `Up to ${lim} lifters`) : "Free plan"}</b><span class="pill ${n >= lim ? "bad" : n >= lim - 1 ? "warn" : "ok"}">${n} / ${lim} lifters</span></div>
     <div class="bar" style="margin-top:10px"><i style="width:${pct}%"></i></div>
+    ${t.extra_license_key && S.isHead ? `<p class="small bad" style="margin:8px 0 0"><b>You're paying for WhiteLight twice.</b> You have two active subscriptions. Cancel one in your Gumroad library (it shows under your purchases) so you're only charged once. Your team keeps the bigger plan either way.</p>` : ""}
     ${st === "cancelling" ? `<p class="small warn" style="margin:8px 0 0">Your membership is cancelled and ends at the end of this billing month.</p>` : ""}
     ${st === "payment_failed" ? `<p class="small warn" style="margin:8px 0 0">Your last payment failed. Update your card on Gumroad to keep your plan.</p>` : ""}
     ${st === "ended" || st === "invalid" ? `<p class="small bad" style="margin:8px 0 0">Your paid plan has ended, so the team is back to 3 lifters. Lifters already on the team stay, but nobody new can join.</p>` : ""}
@@ -1111,7 +1125,7 @@ function planCardHTML() {
 }
 async function maybeCheckPlan(force) {
   if (!S.isHead || S.team.comp || !S.team.license_key) return; const k = "wl-plan-" + S.team.id; if (!force && lsGet(k, "") === today()) return; lsSet(k, today());
-  try { const { data } = await sb.functions.invoke("license", { body: { action: "check" } }); if (data?.ok) { Object.assign(S.team, { plan_limit: data.plan_limit, license_tier: data.license_tier, license_status: data.license_status }); if ($("planCard")) $("planCard").innerHTML = planCardHTML(); } } catch (e) {}
+  try { const { data } = await sb.functions.invoke("license", { body: { action: "check" } }); if (data?.ok) { Object.assign(S.team, { plan_limit: data.plan_limit, license_tier: data.license_tier, license_status: data.license_status, extra_license_key: data.extra_license_key }); if ($("planCard")) $("planCard").innerHTML = planCardHTML(); } } catch (e) {}
 }
 document.addEventListener("click", e => { if (e.target.closest("[data-paylink]")) { S.waitingPay = true; let n = 0; clearInterval(S.payPoll); S.payPoll = setInterval(() => { if (++n > 120 || !S.waitingPay) return clearInterval(S.payPoll); if (document.visibilityState === "visible") refreshTeam(); }, 5000); } });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.me?.role === "coach" && S.team) refreshTeam(); });
@@ -1308,7 +1322,8 @@ document.addEventListener("click", async e => {
     if (a === "authmode") rAuth(b.dataset.m);
     else if (a === "role") { S.signupRole = b.dataset.r; b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); }
     else if (a === "forgot") { const email = $("aEmail").value.trim(); if (!email) { $("aErr").textContent = "Type your email above first."; return; }
-      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }); if (error) throw error; $("aErr").textContent = ""; toast("Check your email for a reset link"); }
+      const captchaToken = await captcha(); if (TURNSTILE_SITE && !captchaToken) { $("aErr").textContent = "Please complete the check above first."; return; }
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }); captchaReset(); if (error) throw error; $("aErr").textContent = ""; toast("Check your email for a reset link"); }
     else if (a === "reload") boot(S.session);
     else if (a === "menu") open(`<h2 style="margin-top:4px">${esc(S.me.full_name)}</h2><p class="muted" style="margin-top:-4px">${esc(S.session.user.email)} · ${S.me.role === "coach" ? "Coach" : "Lifter"}</p>
       <label>Units for entering weights</label><div class="seg"><button data-act="setunit" data-u="kg" aria-pressed="${unit() === "kg"}">Kilograms (kg)</button><button data-act="setunit" data-u="lb" aria-pressed="${unit() === "lb"}">Pounds (lb)</button></div>
@@ -1382,8 +1397,8 @@ $("fab").onclick = logSetForm;
 document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible" || !S.me) return; if ($("sheet").hidden) render(); else if (S.openSet) refreshThread(); });
 
 sb.auth.onAuthStateChange((event, session) => {
-  if (event === "PASSWORD_RECOVERY") { open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf"><input id="npw" type="password" minlength="6" autocomplete="new-password" aria-label="New password" placeholder="New password"><p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
-    $("npf").onsubmit = async ev => { ev.preventDefault(); const { error } = await sb.auth.updateUser({ password: $("npw").value }); if (error) { $("npErr").textContent = error.message; return; } close(); toast("Password updated"); }; return; }
+  if (event === "PASSWORD_RECOVERY") { open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf"><input id="npw" type="password" minlength="8" autocomplete="new-password" aria-label="New password" placeholder="New password (at least 8 characters)"><p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
+    $("npf").onsubmit = async ev => { ev.preventDefault(); if ($("npw").value.length < 8) { $("npErr").textContent = "Use at least 8 characters."; return; } const { error } = await sb.auth.updateUser({ password: $("npw").value }); if (error) { $("npErr").textContent = error.message; return; } close(); toast("Password updated"); }; return; }
   if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "INITIAL_SESSION") setTimeout(() => boot(session), 0);
 });
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
