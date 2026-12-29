@@ -1,0 +1,64 @@
+// WhiteLight plans: checks a coach's Gumroad licence key and sets how many lifters their team can have.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+const URL_ = Deno.env.get("SUPABASE_URL")!, ANON = Deno.env.get("SUPABASE_ANON_KEY")!, SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+const FREE = 3;
+const tierLimit = (v: string) => { const s = String(v || ""); for (const n of [100, 50, 25, 10]) if (s.includes(String(n))) return n; return null; };
+
+async function verify(productId: string, key: string) {
+  const body = new URLSearchParams({ product_id: productId, license_key: key, increment_uses_count: "false" });
+  const r = await fetch("https://api.gumroad.com/v2/licenses/verify", { method: "POST", body });
+  const j = await r.json().catch(() => ({}));
+  if (!j.success) return { ok: false, reason: "That licence key wasn't found. Check it matches your Gumroad receipt." };
+  const p = j.purchase || {}, limit = tierLimit(p.variants);
+  if (p.refunded || p.chargebacked) return { ok: false, reason: "This purchase was refunded." };
+  if (p.subscription_ended_at) return { ok: false, reason: "This membership has ended. Renew it on Gumroad to unlock your team again.", ended: true };
+  if (p.subscription_failed_at && Date.now() - Date.parse(p.subscription_failed_at) > 7 * 864e5) return { ok: false, reason: "The last payment failed. Update your card on Gumroad.", ended: true };
+  if (!limit) return { ok: false, reason: "Couldn't tell which plan this key is for." };
+  return { ok: true, limit, tier: String(p.variants || "").replace(/[()]/g, "").trim(), status: p.subscription_cancelled_at ? "cancelling" : p.subscription_failed_at ? "payment_failed" : "active" };
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  try {
+    const auth = req.headers.get("Authorization") || "";
+    const user = createClient(URL_, ANON, { global: { headers: { Authorization: auth } } });
+    const admin = createClient(URL_, SERVICE);
+    const { data: { user: me } } = await user.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+    if (!me) return json({ error: "Not signed in" }, 401);
+    const { action, key } = await req.json().catch(() => ({}));
+    const { data: team } = await admin.from("teams").select("*").eq("coach_id", me.id).maybeSingle();
+    if (!team) return json({ error: "Only the head coach can manage the plan." }, 403);
+    const { data: sec } = await admin.from("app_secrets").select("name, value").in("name", ["gumroad_product_id", "gumroad_url"]);
+    const S = Object.fromEntries((sec || []).map((x: any) => [x.name, x.value]));
+    const out = (t: any, extra = {}) => json({ ok: true, comp: t.comp, extra_license_key: t.extra_license_key || null, plan_limit: t.plan_limit, license_tier: t.license_tier, license_status: t.license_status, buy_url: S.gumroad_url, ...extra });
+    if (team.comp) return out(team);
+
+    if (action === "activate") {
+      const k = String(key || "").trim();
+      if (!/^[A-Za-z0-9-]{10,80}$/.test(k)) return json({ ok: false, error: "That doesn't look like a licence key." });
+      const { data: other } = await admin.from("teams").select("id").or(`license_key.eq.${k},extra_license_key.eq.${k}`).neq("id", team.id).limit(1).maybeSingle();
+      if (other) return json({ ok: false, error: "This licence key is already used by another team." });
+      const v = await verify(S.gumroad_product_id, k);
+      if (!v.ok) return json({ ok: false, error: v.reason });
+      let extra = null; if (team.license_key && team.license_key !== k) { const o: any = await verify(S.gumroad_product_id, team.license_key); if (o.ok && o.status === "active" && v.status === "active") extra = team.license_key; }
+      const { data: t, error: ue } = await admin.from("teams").update({ license_key: k, extra_license_key: extra, plan_limit: v.limit, license_tier: v.tier, license_status: v.status, license_checked_at: new Date().toISOString() }).eq("id", team.id).select().single();
+      if (ue || !t) return json({ ok: false, error: "This licence key is already used by another team." });
+      return out(t, { message: `Unlocked: ${v.tier}` });
+    }
+
+    // "check": re-verify the saved key (the app does this once a day)
+    if (!team.license_key) return out(team);
+    let v: any = await verify(S.gumroad_product_id, team.license_key);
+    let upd: any = v.ok ? { plan_limit: v.limit, license_tier: v.tier, license_status: v.status } : { plan_limit: FREE, license_status: v.ended ? "ended" : "invalid" };
+    if (team.extra_license_key) { // a second subscription: keep whichever is still paying, highest plan first
+      const x: any = await verify(S.gumroad_product_id, team.extra_license_key);
+      if (x.ok && (!v.ok || x.limit > v.limit)) { upd = { license_key: team.extra_license_key, extra_license_key: v.ok && v.status === "active" && x.status === "active" ? team.license_key : null, plan_limit: x.limit, license_tier: x.tier, license_status: x.status }; v = x; }
+      else if (!x.ok || x.status !== "active" || (v.ok && v.status !== "active")) upd.extra_license_key = null;
+    }
+    const { data: t } = await admin.from("teams").update({ ...upd, license_checked_at: new Date().toISOString() }).eq("id", team.id).select().single();
+    return out(t || team, v.ok ? {} : { message: v.reason });
+  } catch (e) { console.error(e); return json({ error: "Server error" }, 500); }
+});
