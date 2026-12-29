@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99";
+const APP_VERSION = "1.99.1";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -353,7 +353,7 @@ function setCard(s, opts = {}) {
     <div class="row sp" style="align-items:flex-start"><div>
       ${opts.showName ? `<div class="small muted" style="font-weight:600">${esc(s.profiles?.full_name || "")}</div>` : ""}
       <div class="lift">${liftBadge(s.lift)}${esc(s.lift)}</div><div class="small dim">${fmtD(s.performed_on)}${s.video_path ? " · 🎥 Video" : s.video_deleted ? " · Clip cleared" : ""}${s.starred ? " · ★" : ""}</div></div>
-      <div style="text-align:right"><div class="num">${kg(s.weight_kg)} × ${s.reps}</div><div class="small muted">${lb(s.weight_kg)}${s.rpe != null ? ` · RPE ${+s.rpe}` : ""}</div></div></div>
+      <div style="text-align:right"><div class="num">${kg(s.weight_kg)} × ${s.reps}${s.set_count > 1 ? ` <span class="small muted">× ${s.set_count} sets</span>` : ""}</div><div class="small muted">${lb(s.weight_kg)}${s.rpe != null ? ` · RPE ${+s.rpe}` : ""}</div></div></div>
     ${s.is_pr ? `<div class="pill" style="margin-top:10px;color:#fff;background:#2a2a30">New PR · ${esc(s.lift)} ${kg(s.weight_kg)}</div>` : ""}
     <div class="row sp wrapr" style="margin-top:12px">${verdictPill(s.verdict)}
       ${coach && !done ? `<span class="row" style="gap:8px"><button class="btn nolift" data-act="verdict" data-v="no" data-id="${s.id}">${lights("no")} No lift</button><button class="btn" style="min-height:44px" data-act="verdict" data-v="good" data-id="${s.id}">${lights("good")} Good lift</button></span>` : ""}</div>
@@ -382,7 +382,7 @@ async function openSet(id) {
     <div class="row sp" style="align-items:flex-start"><div>
       ${coach ? `<div class="small muted" style="font-weight:600">${esc(s.profiles?.full_name || "")}</div>` : ""}
       <div class="lift" style="font-weight:800;font-size:20px;display:flex;align-items:center;gap:8px">${liftBadge(s.lift)}${esc(s.lift)}</div><div class="small dim">${fmtD(s.performed_on)}</div></div>
-      <div style="text-align:right"><div class="num">${kg(s.weight_kg)} × ${s.reps}</div><div class="small muted">${lb(s.weight_kg)}${s.rpe != null ? ` · RPE ${+s.rpe}` : ""}</div></div></div>
+      <div style="text-align:right"><div class="num">${kg(s.weight_kg)} × ${s.reps}${s.set_count > 1 ? ` <span class="small muted">× ${s.set_count} sets</span>` : ""}</div><div class="small muted">${lb(s.weight_kg)}${s.rpe != null ? ` · RPE ${+s.rpe}` : ""}</div></div></div>
     ${s.is_pr ? `<div class="pill" style="margin-top:10px;color:#fff;background:#2a2a30">New PR · ${esc(s.lift)} ${kg(s.weight_kg)}</div>` : ""}
     ${s.notes ? `<div class="note"><b>${coach ? "Lifter's note" : "Your note"}</b><p>${esc(s.notes)}</p></div>` : ""}
     ${s.video_path ? `<div class="vid" id="v-${s.id}"><div class="vbtn" style="display:grid;place-items:center"><span><span class="spin"></span> Loading video…</span></div></div>` : ""}
@@ -546,7 +546,7 @@ function logSetForm(pre) {
     <button type="button" class="vbtn" id="lVidBtn" style="margin-top:0">${pre.video ? "Add video · your coach asked for one" : "Add video of the set"}</button>
     <p class="small dim" style="margin:6px 0 0">Up to 60 seconds. Big clips are shrunk to 720p before upload.</p>
     <label for="lN">Notes (optional)</label><textarea id="lN" placeholder="How did it feel? Anything for your coach?"></textarea>
-    <div class="grid2"><div><label for="lD">Date</label><input id="lD" type="date" value="${today()}"></div><div></div></div>
+    <div class="grid2"><div><label for="lD">Date</label><input id="lD" type="date" value="${today()}"></div><div><label for="lS">Sets done</label><input id="lS" inputmode="numeric" placeholder="1" value="${pre.sets || ""}"><div class="small dim" style="margin-top:4px">How many sets at this weight.</div></div></div>
     <div class="prog" id="lProg" hidden><div class="row sp small"><span id="lPT">Preparing…</span><span id="lPP"></span></div><div class="bar"><i id="lPB" style="width:0%"></i></div><div class="small dim" id="lPH" style="margin-top:4px"></div></div>
     <p class="err" id="lErr" aria-live="polite"></p>
     <button class="btn full" id="lBtn">Save set</button></form>`);
@@ -564,6 +564,8 @@ function logSetForm(pre) {
     if (!name) { $("lErr").textContent = "Enter the exercise name."; return; }
     if (w == null || w < 0) { $("lErr").textContent = "Enter the weight in " + unit() + "."; return; }
     if (!(r > 0)) { $("lErr").textContent = "Enter how many reps."; return; }
+    const scRaw = $("lS").value.trim(), setCount = scRaw === "" ? 1 : parseInt(scRaw, 10);
+    if (!(setCount > 0 && setCount <= 99)) { $("lErr").textContent = "Enter how many sets (1–99), or leave it blank for one."; return; }
     const btn = $("lBtn"); btn.disabled = true;
     try {
       let video_path = null;
@@ -581,7 +583,7 @@ function logSetForm(pre) {
         setP("Uploaded", 1, "");
       }
       btn.innerHTML = '<span class="spin"></span> Saving…';
-      const { data: ins, error } = await sb.from("sets").insert({ athlete_id: S.me.id, lift: name, weight_kg: toKg(w), reps: r, rpe, notes: $("lN").value.trim() || null, performed_on: $("lD").value || today(), video_path, plan_ref: pre.planRef || null }).select("id").single();
+      const { data: ins, error } = await sb.from("sets").insert({ athlete_id: S.me.id, lift: name, weight_kg: toKg(w), reps: r, set_count: setCount, rpe, notes: $("lN").value.trim() || null, performed_on: $("lD").value || today(), video_path, plan_ref: pre.planRef || null }).select("id").single();
       if (error) throw error;
       if (ins?.id) notify("set", ins.id);
       close(); toast("Set logged. Your coach can see it now"); render(); if (lsGet("wl-rest", 180)) startRest();
@@ -1401,11 +1403,11 @@ async function needsYou(sets) {
 // Export sets to CSV
 const csvCell = v => { const s = v == null ? "" : String(v); return /[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""')}"` : s; };
 async function exportCSV() {
-  const coach = S.me.role === "coach"; let q = sb.from("sets").select("athlete_id, lift, weight_kg, reps, rpe, performed_on, verdict, is_pr, notes, profiles!sets_athlete_id_fkey(full_name)").order("performed_on", { ascending: false }).limit(10000);
+  const coach = S.me.role === "coach"; let q = sb.from("sets").select("athlete_id, lift, weight_kg, reps, set_count, rpe, performed_on, verdict, is_pr, notes, profiles!sets_athlete_id_fkey(full_name)").order("performed_on", { ascending: false }).limit(10000);
   q = coach ? q.in("athlete_id", S.members.map(m => m.athlete_id)) : q.eq("athlete_id", S.me.id);
   const { data, error } = await q; if (error) throw error; if (!data?.length) return toast("No sets to export yet");
-  const head = ["Date", ...(coach ? ["Lifter"] : []), "Lift", "Weight (kg)", "Weight (lb)", "Reps", "RPE", "e1RM (kg)", "Call", "PR", "Notes"];
-  const rows = data.map(s => { const e = e1rm(+s.weight_kg, +s.reps, s.rpe); return [String(s.performed_on).slice(0, 10), ...(coach ? [s.profiles?.full_name || ""] : []), s.lift, r1(+s.weight_kg), r1(+s.weight_kg * LB), s.reps, s.rpe ?? "", e ? r1(e) : "", s.verdict === "good" ? "Good lift" : s.verdict === "no" ? "No lift" : "Pending", s.is_pr ? "Yes" : "", s.notes || ""]; });
+  const head = ["Date", ...(coach ? ["Lifter"] : []), "Lift", "Weight (kg)", "Weight (lb)", "Reps", "Sets", "RPE", "e1RM (kg)", "Call", "PR", "Notes"];
+  const rows = data.map(s => { const e = e1rm(+s.weight_kg, +s.reps, s.rpe); return [String(s.performed_on).slice(0, 10), ...(coach ? [s.profiles?.full_name || ""] : []), s.lift, r1(+s.weight_kg), r1(+s.weight_kg * LB), s.reps, s.set_count ?? 1, s.rpe ?? "", e ? r1(e) : "", s.verdict === "good" ? "Good lift" : s.verdict === "no" ? "No lift" : "Pending", s.is_pr ? "Yes" : "", s.notes || ""]; });
   const csv = "\ufeff" + [head, ...rows].map(r => r.map(csvCell).join(",")).join("\r\n");
   const name = `WhiteLight-${coach ? (S.team?.name || "team").replace(/[^\w]+/g, "-") : "my-sets"}-${today()}.csv`, blob = new Blob([csv], { type: "text/csv" }), file = new File([blob], name, { type: "text/csv" });
   if (/iphone|ipad|android/i.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
