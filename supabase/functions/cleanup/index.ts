@@ -5,14 +5,19 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const URL_ = Deno.env.get("SUPABASE_URL")!, ANON = Deno.env.get("SUPABASE_ANON_KEY")!, SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+// Reads the assurance level from the (already verified) access token's payload.
+const jwtAal = (t: string) => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).aal; } catch { return null; } };
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const auth = req.headers.get("Authorization") || "";
     const user = createClient(URL_, ANON, { global: { headers: { Authorization: auth } } });
     const admin = createClient(URL_, SERVICE);
-    const { data: { user: me } } = await user.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+    const token = auth.replace(/^Bearer\s+/i, "");
+    const { data: { user: me } } = await user.auth.getUser(token);
     if (!me) return json({ error: "Not signed in" }, 401);
+    // Coaches must have passed two-factor (aal2). Deleting lifters' clips is a coach action.
+    if (jwtAal(token) !== "aal2") return json({ error: "Two-factor required" }, 403);
     const { data: heads } = await admin.from("teams").select("id").eq("coach_id", me.id);
     const { data: asst } = await admin.from("team_coaches").select("team_id").eq("approved", true).eq("coach_id", me.id);
     const tids = [...(heads || []).map((t: any) => t.id), ...(asst || []).map((t: any) => t.team_id)];
