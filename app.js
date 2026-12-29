@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.98.2";
+const APP_VERSION = "1.98.3";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -207,6 +207,27 @@ async function uploadClip(path, blob, onProg, bucket = "clips") {
     x.onerror = () => rej(new Error("Upload failed. Check your connection and try again."));
     x.send(blob);
   });
+}
+// v1.98.3: deleting a set or an account also deletes the files that belong to it.
+// Storage doesn't report files it skipped, so a folder is listed again until it is empty; if it won't empty, stop.
+async function emptyFolder(bucket, folder) {
+  for (let before = null; ;) {
+    const { data: files, error } = await sb.storage.from(bucket).list(folder, { limit: 100 }); if (error) throw error;
+    if (!files.length) return;
+    const now = files.map(f => f.name).join(); if (now === before) throw new Error("Some files couldn't be deleted. Try again."); before = now;
+    const { error: re } = await sb.storage.from(bucket).remove(files.map(f => folder + "/" + f.name)); if (re) throw re;
+  }
+}
+// voice notes and drawings on a lifter's sets, including the ones their coach sent. Pass one set's id, or nothing for all of my sets.
+async function deleteSetMedia(setId) {
+  for (let from = 0; ; from += 100) {
+    let q = sb.from("comments").select("id, audio_path, image_path, sets!inner(athlete_id)").eq("sets.athlete_id", S.me.id).or("audio_path.not.is.null,image_path.not.is.null");
+    if (setId) q = q.eq("set_id", setId);
+    const { data, error } = await q.order("id").range(from, from + 99); if (error) throw error;
+    const paths = data.flatMap(c => [c.audio_path, c.image_path]).filter(Boolean);
+    if (paths.length) { const { error: re } = await sb.storage.from("media").remove(paths); if (re) throw re; }
+    if (data.length < 100) return;
+  }
 }
 const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
 
@@ -1376,11 +1397,11 @@ document.addEventListener("click", async e => {
     else if (a === "enablePush") { close(); await enablePush(); }
     else if (a === "plift") { S.plift = b.dataset.l; if (S.hist && $("prog")) $("prog").innerHTML = progressHTML(S.hist.sets, S.hist.who); }
     else if (a === "hideNbar") { try { localStorage.setItem("wl-nbar-hide", "1"); } catch (er) {} updateNotifBar(); }
-    else if (a === "deleteAcct") open(`<h2 style="margin-top:4px">Delete your account?</h2><p class="muted">This permanently deletes your account, your sets, comments and videos${S.me.role === "coach" ? ", and your team" : ""}. It can't be undone.</p><label for="delC">Type DELETE to confirm</label><input id="delC" autocapitalize="characters"><p class="err" id="delErr" aria-live="polite"></p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDeleteAcct">Delete forever</button></div>`);
+    else if (a === "deleteAcct") open(`<h2 style="margin-top:4px">Delete your account?</h2><p class="muted">This permanently deletes your account, your sets, videos, comments, voice notes and drawings${S.me.role === "coach" ? ", and your team" : ""}. It can't be undone.</p><label for="delC">Type DELETE to confirm</label><input id="delC" autocapitalize="characters"><p class="err" id="delErr" aria-live="polite"></p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDeleteAcct">Delete forever</button></div>`);
     else if (a === "confirmDeleteAcct") { if ($("delC").value.trim().toUpperCase() !== "DELETE") { $("delErr").textContent = "Type DELETE to confirm."; return; }
       b.disabled = true; b.innerHTML = '<span class="spin"></span>';
-      for (;;) { const { data: files } = await sb.storage.from("clips").list(S.me.id, { limit: 100 }); if (!files || !files.length) break;
-        const { error: re } = await sb.storage.from("clips").remove(files.map(f => S.me.id + "/" + f.name)); if (re) throw re; if (files.length < 100) break; }
+      await deleteSetMedia(); await emptyFolder("media", S.me.id); await emptyFolder("clips", S.me.id);
+      if (S.isHead && S.team) await emptyFolder("brand", S.team.id);
       const { error } = await sb.rpc("delete_my_account"); if (error) throw error;
       close(); await sb.auth.signOut(); toast("Your account has been deleted"); }
     else if (a === "closeSheet") close();
@@ -1411,9 +1432,10 @@ document.addEventListener("click", async e => {
         S.pending = Math.max(0, (S.pending || 1) - 1); const bd = document.querySelector('[data-t="review"] .badge'); if (bd) { if (S.pending) bd.textContent = S.pending; else bd.remove(); }
         setTimeout(() => { card.style.transition = "opacity .3s"; card.style.opacity = "0"; setTimeout(() => card.remove(), 300); }, 1100);
       } else render(); }
-    else if (a === "delset") { const id = b.dataset.id; open(`<h2 style="margin-top:4px">Delete this set?</h2><p class="muted">The set and its video are removed for good.</p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDel" data-id="${id}">Delete</button></div>`); }
+    else if (a === "delset") { const id = b.dataset.id; open(`<h2 style="margin-top:4px">Delete this set?</h2><p class="muted">The set, its video and all feedback on it are removed for good.</p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDel" data-id="${id}">Delete</button></div>`); }
     else if (a === "confirmDel") { const id = b.dataset.id; const { data: s } = await sb.from("sets").select("video_path").eq("id", id).single();
       if (s?.video_path) await sb.storage.from("clips").remove([s.video_path]);
+      await deleteSetMedia(id);
       const { error } = await sb.from("sets").delete().eq("id", id); if (error) throw error; close(); render(); toast("Set deleted"); }
   } catch (er) { fail(er); b.disabled = false; }
 });
