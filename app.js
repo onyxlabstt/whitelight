@@ -2,13 +2,22 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.98.1";
+const APP_VERSION = "1.98.2";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
 
 {
 // never let the browser reuse a saved server answer: always ask the server fresh
+// v1.98.2: a code that arrived in a link is only used after the person says yes to the team it names
+async function confirmJoin(code, as) {
+  try {
+    const { data: nm, error } = await sb.rpc("team_by_code", { code });
+    if (error) { toast(error.message); return false; }
+    if (!nm) { toast("That invite link doesn't match a team"); return false; }
+    return confirm(as === "coach" ? `Ask to coach ${nm} on WhiteLight? The head coach will need to approve you.` : `Join ${nm} on WhiteLight? Your coach will see your sets, videos and bodyweight.`);
+  } catch (e) { return false; }
+}
 const TEAM_COLS = "id, coach_id, name, created_at, brand_color, logo_path, plan_limit, comp, license_tier, license_status, license_checked_at";
 // v1.98.1: invite and coach codes, licence key and billing email only come from the server, and only to coaches of the team
 async function withCodes(t) { if (!t) return t; try { const { data } = await sb.rpc("team_codes", { tid: t.id }); const c = Array.isArray(data) ? data[0] : data; if (c) Object.assign(t, c); } catch (e) {} return t; }
@@ -210,17 +219,19 @@ async function boot(session) {
     S.me = me;
     if (me.role === "coach") {
       let cj = null; try { cj = localStorage.getItem("wl-coachjoin"); } catch (e) {}
-      if (cj) { const { data: cd, error: ce } = await sb.rpc("join_as_coach", { code: cj }); try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} toast(ce ? ce.message : cd ? "Request sent. The head coach needs to approve you" : "That coach code doesn't match a team"); }
+      if (cj && !(await confirmJoin(cj, "coach"))) { try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} }
+      else if (cj) { const { data: cd, error: ce } = await sb.rpc("join_as_coach", { code: cj }); try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} toast(ce ? ce.message : cd ? "Request sent. The head coach needs to approve you" : "That coach code doesn't match a team"); }
       const { data: teams, error: te } = await sb.from("teams").select(TEAM_COLS).eq("coach_id", uid).order("created_at"); if (te) throw te;
       S.team = teams[0] || null; S.pendingCoach = false;
-      if (!S.team) { const { data: tc } = await sb.from("team_coaches").select(`team_id, approved, teams(${TEAM_COLS})`).eq("coach_id", uid).limit(1);
+      if (!S.team) { const { data: tc } = await sb.from("team_coaches").select(`team_id, approved, teams(${TEAM_COLS})`).eq("coach_id", uid).order("approved", { ascending: false }).limit(1);
         const row = tc?.[0]; if (row && row.approved === false) S.pendingCoach = true; else S.team = row?.teams || null; }
       await withCodes(S.team);
       S.isHead = !!S.team && S.team.coach_id === uid;
       if (S.team) { await loadMembers(); maybeCleanup(); maybeCheckPlan(); }
     } else {
       const code = pendingJoin();
-      if (code) { const { data: jd, error: je } = await sb.rpc("join_team", { code }); clearJoin(); if (je) toast(je.message); else toast(jd ? "You joined the team" : "That invite code doesn't match a team"); }
+      if (code && !(await confirmJoin(code, "lifter"))) clearJoin();
+      else if (code) { const { data: jd, error: je } = await sb.rpc("join_team", { code }); clearJoin(); if (je) toast(je.message); else toast(jd ? "You joined the team" : "That invite code doesn't match a team"); }
       const { data: mem, error: me2 } = await sb.from("team_members").select("*, teams(name, coach_id, brand_color, logo_path)").eq("athlete_id", uid).limit(1); if (me2) throw me2;
       S.membership = mem[0] || null;
       if (S.membership) { const { data: c } = await sb.from("profiles").select("full_name").eq("id", S.membership.teams.coach_id).maybeSingle(); S.coachName = c?.full_name || "your coach"; }
@@ -901,8 +912,17 @@ const BRAND = ["#ffffff", "#fbbf24", "#f87171", "#60a5fa", "#4ade80", "#c084fc",
 
 // ---------- programming (v1.7) ----------
 const progData = p => { const d = p?.data && typeof p.data === "object" ? p.data : {}; d.weeks = Array.isArray(d.weeks) ? d.weeks : []; return d; };
-const itemRx = it => `${it.sets} × ${it.reps}${it.rpe ? " @ RPE " + it.rpe : it.pct ? " @ " + it.pct + "%" : ""}`;
-async function loadPrograms() { const { data, error } = await sb.from("programs").select("*").eq("team_id", S.team.id).order("created_at", { ascending: false }); if (error) throw error; S.programs = data; return data; }
+const itemRx = it => esc(`${+it.sets || 0} × ${+it.reps || 0}${it.rpe ? " @ RPE " + (+it.rpe) : it.pct ? " @ " + (+it.pct) + "%" : ""}`);
+// v1.98.2: program items are typed by coaches; force the numbers to numbers before anything renders them
+const numOr = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+function cleanProgram(p) {
+  if (!p || !p.data || typeof p.data !== "object") return p;
+  const walk = o => { if (Array.isArray(o)) return o.forEach(walk); if (!o || typeof o !== "object") return;
+    if (Array.isArray(o.items)) o.items = o.items.filter(it => it && typeof it === "object").map(it => ({ ...it, sets: Math.max(0, Math.min(20, Math.round(numOr(it.sets, 1)))), reps: Math.max(0, Math.min(100, Math.round(numOr(it.reps, 1)))), rpe: it.rpe == null || it.rpe === "" ? null : numOr(it.rpe, null), pct: it.pct == null || it.pct === "" ? null : numOr(it.pct, null), lift: String(it.lift ?? ""), note: it.note == null ? it.note : String(it.note), video: !!it.video }));
+    for (const k of Object.keys(o)) if (k !== "items" && o[k] && typeof o[k] === "object") walk(o[k]); };
+  walk(p.data); return p;
+}
+async function loadPrograms() { const { data, error } = await sb.from("programs").select("*").eq("team_id", S.team.id).order("created_at", { ascending: false }); if (error) throw error; S.programs = (data || []).map(cleanProgram); return S.programs; }
 async function saveProgram(p) { const { error } = await sb.from("programs").update({ name: p.name, data: p.data, updated_at: new Date().toISOString() }).eq("id", p.id); if (error) throw error; }
 async function rPlans() {
   $("cv").innerHTML = `<div class="row sp"><h1 style="margin:0">Programs</h1><button class="btn" style="min-height:44px;padding:0 16px" data-act="newProg">+ New</button></div><div class="list" id="plist" style="margin-top:12px"><p class="muted"><span class="spin"></span></p></div>`;
@@ -953,7 +973,7 @@ function itemForm(cb) {
 }
 async function loadMyProgram() {
   const m = S.membership; if (!m?.program_id) return null;
-  const { data } = await sb.from("programs").select("id, name, data").eq("id", m.program_id).maybeSingle(); return data;
+  const { data } = await sb.from("programs").select("id, name, data").eq("id", m.program_id).maybeSingle(); return cleanProgram(data);
 }
 function targetKg(it, prof, st) {
   const L = mainLift(it.lift); if (!L) return null;
