@@ -25,3 +25,28 @@ language sql stable security definer set search_path = '' as $$
        or exists (select 1 from public.team_coaches c
                    where c.team_id = tid and c.coach_id = (select auth.uid()) and c.approved));
 $$;
+
+-- Reads that don't go through coaches_team() reach the team through private.my_teams()
+-- instead: profile reads (via shares_team), the team_board leaderboard, announcements,
+-- and the teams table. Those would still expose teammates' names, best lifts, bodyweight
+-- and the team's invite/coach codes to a coach who has only a password. Gate the two
+-- *coach* branches of my_teams() on aal2 so the same two-factor rule covers them, while
+-- leaving the team_members branch open -- athletes are never aal2 and must keep seeing
+-- their coach, teammates and leaderboard.
+create or replace function private.my_teams() returns setof uuid
+language sql stable security definer set search_path = '' as $$
+  select id from public.teams
+    where coach_id = (select auth.uid()) and (select auth.jwt()->>'aal') = 'aal2'
+  union select team_id from public.team_coaches
+    where coach_id = (select auth.uid()) and approved and (select auth.jwt()->>'aal') = 'aal2'
+  union select team_id from public.team_members
+    where athlete_id = (select auth.uid());
+$$;
+
+-- The live "teams read" policy (v193) also had a raw `coach_id = auth.uid()` branch that
+-- bypassed my_teams() and leaked the team row (including coach_code) to an aal1 coach.
+-- Rely on the now-gated my_teams() alone; a coach's own team is in it once they reach aal2,
+-- and a member still sees their team through the team_members branch.
+drop policy if exists "teams read" on public.teams;
+create policy "teams read" on public.teams for select to authenticated
+  using (id in (select private.my_teams()));
