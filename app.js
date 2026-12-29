@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.98.3";
+const APP_VERSION = "1.99";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -87,7 +87,7 @@ function rAuth(mode = "in", msg = "") {
     ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" autocomplete="name" required>
     <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>` : ""}
     <label for="aEmail">Email</label><input id="aEmail" type="email" autocomplete="email" required>
-    <label for="aPass">Password</label><input id="aPass" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : 8}" required>${mode === "up" ? `<p class="small dim" style="margin:4px 0 0">At least 8 characters.</p>` : ""}
+    <label for="aPass">Password</label><input id="aPass" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12)}" required>${mode === "up" ? `<p class="small dim" id="pwHint" style="margin:4px 0 0">At least ${S.signupRole === "coach" ? 8 : 12} characters.</p>` : ""}
     ${TURNSTILE_SITE ? `<div id="cfBox" style="margin-top:12px;min-height:65px"></div>` : ""}
     <p class="err" id="aErr" aria-live="polite">${esc(msg)}</p>
     <button class="btn full" id="aBtn">${mode === "in" ? "Sign in" : "Create account"}</button>
@@ -97,7 +97,7 @@ function rAuth(mode = "in", msg = "") {
   if (TURNSTILE_SITE) mountCaptcha();
   $("authForm").onsubmit = async e => {
     e.preventDefault(); const email = $("aEmail").value.trim(), password = $("aPass").value, btn = $("aBtn");
-    const minLen = mode === "in" ? 6 : 8;
+    const minLen = mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12);
     if (!email || password.length < minLen) { $("aErr").textContent = `Enter your email and a password of at least ${minLen} characters.`; return; }
     const captchaToken = await captcha(); if (TURNSTILE_SITE && !captchaToken) { $("aErr").textContent = "Please complete the check above."; return; }
     btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
@@ -115,6 +115,54 @@ function rAuth(mode = "in", msg = "") {
 }
 
 // ---------- LOAD ----------
+// ---------- TWO-FACTOR (coach accounts) ----------
+// Coaches must pass a time-based authenticator code (TOTP). This is also enforced
+// in the database (sessions need assurance level aal2), so it can't be skipped by
+// calling the API directly with just a password.
+function twoFAScreen(inner) {
+  $("tabs").hidden = true;
+  $("main").innerHTML = `<div class="authhero">${bigLights(170)}</div>
+    <h1 style="text-align:center">Two-factor sign-in</h1>${inner}
+    <p class="small dim" style="text-align:center;margin-top:16px">Coach accounts are protected with an extra code. <button class="link" data-act="signout" style="padding:0">Sign out</button></p>`;
+}
+async function render2FAChallenge(factorId) {
+  twoFAScreen(`<p class="muted" style="text-align:center">Open your authenticator app and enter the current 6-digit code for WhiteLight.</p>
+    <form id="mfaCh" class="card"><label for="mfaCode">6-digit code</label>
+    <input id="mfaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" required autofocus>
+    <p class="err" id="mfaErr" aria-live="polite"></p><button class="btn full">Verify</button></form>`);
+  $("mfaCh").onsubmit = async ev => {
+    ev.preventDefault();
+    const code = $("mfaCode").value.replace(/\D/g, ""); if (code.length !== 6) { $("mfaErr").textContent = "Enter the 6-digit code."; return; }
+    const btn = ev.target.querySelector("button"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+    const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+    if (error) { $("mfaErr").textContent = /invalid|incorrect|expired/i.test(error.message) ? "That code didn't match. Enter the current one." : error.message; btn.disabled = false; btn.textContent = "Verify"; return; }
+    S.has2FA = true; const { data: { session } } = await sb.auth.getSession(); boot(session);
+  };
+}
+async function render2FAEnroll() {
+  twoFAScreen(`<p class="muted" style="text-align:center">Set up an authenticator app (Google Authenticator, Authy, 1Password and similar). Scan the code, then enter the 6-digit number it shows.</p>
+    <div class="card" id="mfaSetup"><p class="muted" style="text-align:center"><span class="spin"></span> Preparing…</p></div>`);
+  try { const { data: f } = await sb.auth.mfa.listFactors(); for (const x of (f?.all || [])) if (x.status !== "verified") await sb.auth.mfa.unenroll({ factorId: x.id }); } catch (e) {}
+  const { data, error } = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "WhiteLight " + Date.now() });
+  if (error) { if ($("mfaSetup")) $("mfaSetup").innerHTML = `<p class="err">Couldn't start setup: ${esc(error.message)}</p><button class="btn ghost full" data-act="setup2fa">Try again</button>`; return; }
+  const qr = data.totp.qr_code, secret = data.totp.secret, factorId = data.id;
+  if (!$("mfaSetup")) return;
+  $("mfaSetup").innerHTML = `<img src="${esc(qr)}" alt="Authenticator QR code" width="180" height="180" style="display:block;margin:0 auto;background:#fff;border-radius:12px;padding:8px">
+    <p class="small muted" style="text-align:center;margin:12px 0 2px">Can't scan? Type this key into the app instead:</p>
+    <p class="small" style="text-align:center;word-break:break-all;font-family:ui-monospace,SFMono-Regular,monospace">${esc(secret)}</p>
+    <form id="mfaEn" style="margin-top:8px"><label for="mfaCode2">Enter the 6-digit code from the app</label>
+    <input id="mfaCode2" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" required>
+    <p class="err" id="mfaErr2" aria-live="polite"></p><button class="btn full">Turn on two-factor</button></form>`;
+  $("mfaEn").onsubmit = async ev => {
+    ev.preventDefault();
+    const code = $("mfaCode2").value.replace(/\D/g, ""); if (code.length !== 6) { $("mfaErr2").textContent = "Enter the 6-digit code."; return; }
+    const btn = ev.target.querySelector("button"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+    const { error: ve } = await sb.auth.mfa.challengeAndVerify({ factorId, code });
+    if (ve) { $("mfaErr2").textContent = /invalid|incorrect|expired/i.test(ve.message) ? "That code didn't match. Enter the current one." : ve.message; btn.disabled = false; btn.textContent = "Turn on two-factor"; return; }
+    S.has2FA = true; const { data: { session } } = await sb.auth.getSession(); toast("Two-factor is on"); boot(session);
+  };
+}
+
 // ---------- NOTIFICATIONS ----------
 const notify = (type, id) => { sb.functions.invoke("notify", { body: { type, id } }).catch(() => {}); };
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -239,6 +287,17 @@ async function boot(session) {
     let { data: me, error } = await sb.from("profiles").select("*").eq("id", uid).single(); if (error) throw error;
     S.me = me;
     if (me.role === "coach") {
+      // Two-factor is required for coaches, and the database enforces it (aal2).
+      // Make them enrol or enter their code before any team data is requested.
+      try {
+        const { data: aal } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aal && aal.currentLevel !== "aal2") {
+          const { data: f } = await sb.auth.mfa.listFactors();
+          const vf = (f && f.totp || [])[0];
+          return vf ? render2FAChallenge(vf.id) : render2FAEnroll();
+        }
+        S.has2FA = true;
+      } catch (e) { return render2FAEnroll(); }
       let cj = null; try { cj = localStorage.getItem("wl-coachjoin"); } catch (e) {}
       if (cj && !(await confirmJoin(cj, "coach"))) { try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} }
       else if (cj) { const { data: cd, error: ce } = await sb.rpc("join_as_coach", { code: cj }); try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} toast(ce ? ce.message : cd ? "Request sent. The head coach needs to approve you" : "That coach code doesn't match a team"); }
@@ -1377,17 +1436,19 @@ document.addEventListener("click", async e => {
   if (!b) { const c = e.target.closest("[data-open]"); if (c && !e.target.closest("button,a,input,textarea,video")) openSet(c.dataset.open); return; } const a = b.dataset.act;
   try {
     if (a === "authmode") rAuth(b.dataset.m);
-    else if (a === "role") { S.signupRole = b.dataset.r; b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); }
+    else if (a === "role") { S.signupRole = b.dataset.r; b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+      const ml = S.signupRole === "coach" ? 8 : 12, pw = $("aPass"), h = $("pwHint"); if (pw) pw.minLength = ml; if (h) h.textContent = `At least ${ml} characters.`; }
     else if (a === "forgot") { const email = $("aEmail").value.trim(); if (!email) { $("aErr").textContent = "Type your email above first."; return; }
       const captchaToken = await captcha(); if (TURNSTILE_SITE && !captchaToken) { $("aErr").textContent = "Please complete the check above first."; return; }
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }); captchaReset(); if (error) throw error; $("aErr").textContent = ""; toast("Check your email for a reset link"); }
+    else if (a === "setup2fa") render2FAEnroll();
     else if (a === "reload") boot(S.session);
     else if (a === "menu") open(`<h2 style="margin-top:4px">${esc(S.me.full_name)}</h2><p class="muted" style="margin-top:-4px">${esc(S.session.user.email)} · ${S.me.role === "coach" ? "Coach" : "Lifter"}</p>
       <label>Units for entering weights</label><div class="seg"><button data-act="setunit" data-u="kg" aria-pressed="${unit() === "kg"}">Kilograms (kg)</button><button data-act="setunit" data-u="lb" aria-pressed="${unit() === "lb"}">Pounds (lb)</button></div>
       <p class="small dim" style="margin:-6px 0 14px">Weights always show in both, kg first.</p>
       ${S.me.role === "athlete" ? `<label>Rest timer after logging a set</label><div class="seg">${[[0, "Off"], [120, "2:00"], [180, "3:00"], [300, "5:00"]].map(([v, l]) => `<button data-act="restLen" data-v="${v}" aria-pressed="${lsGet("wl-rest", 180) === v}">${l}</button>`).join("")}</div>` : ""}
       <div class="grid2" style="margin-bottom:14px"><button class="btn ghost" data-act="plates">🏋️ Plate calculator</button><button class="btn ghost" data-act="exportCSV">⬇︎ Export sets (CSV)</button></div>
-      <div class="list">${pushState() === "granted" ? `<div class="small muted" style="text-align:center">🔔 Notifications are on for this phone</div>` : `<button class="btn full" data-act="enablePush">🔔 Turn on notifications</button>`}<button class="btn ghost full" data-act="editprofile">Edit my details</button><button class="btn ghost full" data-act="refresh">Refresh</button>
+      <div class="list">${S.me.role === "coach" ? `<div class="small muted" style="text-align:center">🔐 Two-factor sign-in is on for your coach account</div>` : ""}${pushState() === "granted" ? `<div class="small muted" style="text-align:center">🔔 Notifications are on for this phone</div>` : `<button class="btn full" data-act="enablePush">🔔 Turn on notifications</button>`}<button class="btn ghost full" data-act="editprofile">Edit my details</button><button class="btn ghost full" data-act="refresh">Refresh</button>
       <button class="btn ghost full" data-act="signout">Sign out</button><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div><p class="small dim" style="text-align:center;margin:14px 0 0">WhiteLight v${APP_VERSION}</p>`);
     else if (a === "editprofile") profileForm();
     else if (a === "setunit") { const u = b.dataset.u; const { error } = await sb.from("profiles").update({ unit: u }).eq("id", S.me.id); if (error) throw error;
