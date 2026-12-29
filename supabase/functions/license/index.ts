@@ -4,6 +4,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const URL_ = Deno.env.get("SUPABASE_URL")!, ANON = Deno.env.get("SUPABASE_ANON_KEY")!, SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+// Reads the assurance level from the (already verified) access token's payload.
+const jwtAal = (t: string) => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).aal; } catch { return null; } };
 const FREE = 3;
 const tierLimit = (v: string) => { const s = String(v || ""); for (const n of [100, 50, 25, 10]) if (s.includes(String(n))) return n; return null; };
 
@@ -33,11 +35,14 @@ Deno.serve(async (req) => {
     const auth = req.headers.get("Authorization") || "";
     const user = createClient(URL_, ANON, { global: { headers: { Authorization: auth } } });
     const admin = createClient(URL_, SERVICE);
-    const { data: { user: me } } = await user.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
+    const token = auth.replace(/^Bearer\s+/i, "");
+    const { data: { user: me } } = await user.auth.getUser(token);
     if (!me) return json({ error: "Not signed in" }, 401);
     const { action, key } = await req.json().catch(() => ({}));
     const { data: team } = await admin.from("teams").select("*").eq("coach_id", me.id).maybeSingle();
     if (!team) return json({ error: "Only the head coach can manage the plan." }, 403);
+    // Managing the plan is a coach action, so it needs a two-factor (aal2) session.
+    if (jwtAal(token) !== "aal2") return json({ error: "Two-factor required" }, 403);
     const { data: sec } = await admin.from("app_secrets").select("name, value").in("name", ["gumroad_product_id", "gumroad_url"]);
     const S = Object.fromEntries((sec || []).map((x: any) => [x.name, x.value]));
     const out = (t: any, extra = {}) => json({ ok: true, comp: t.comp, extra_license_key: t.extra_license_key || null, plan_limit: t.plan_limit, license_tier: t.license_tier, license_status: t.license_status, buy_url: S.gumroad_url, ...extra });
