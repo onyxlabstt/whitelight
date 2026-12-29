@@ -1,13 +1,17 @@
+if (window.top !== window.self) { document.documentElement.style.display = "none"; try { window.top.location = window.self.location; } catch (e) {} }
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.98";
+const APP_VERSION = "1.98.1";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
 
 {
 // never let the browser reuse a saved server answer: always ask the server fresh
+const TEAM_COLS = "id, coach_id, name, created_at, brand_color, logo_path, plan_limit, comp, license_tier, license_status, license_checked_at";
+// v1.98.1: invite and coach codes, licence key and billing email only come from the server, and only to coaches of the team
+async function withCodes(t) { if (!t) return t; try { const { data } = await sb.rpc("team_codes", { tid: t.id }); const c = Array.isArray(data) ? data[0] : data; if (c) Object.assign(t, c); } catch (e) {} return t; }
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: (u, o = {}) => fetch(u, { ...o, cache: "no-store" }) } });
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -206,15 +210,17 @@ async function boot(session) {
     S.me = me;
     if (me.role === "coach") {
       let cj = null; try { cj = localStorage.getItem("wl-coachjoin"); } catch (e) {}
-      if (cj) { const { error: ce } = await sb.rpc("join_as_coach", { code: cj }); try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} toast(ce ? ce.message : "You joined the team as a coach"); }
-      const { data: teams, error: te } = await sb.from("teams").select("*").eq("coach_id", uid).order("created_at"); if (te) throw te;
-      S.team = teams[0] || null;
-      if (!S.team) { const { data: tc } = await sb.from("team_coaches").select("team_id, teams(*)").eq("coach_id", uid).limit(1); S.team = tc?.[0]?.teams || null; }
+      if (cj) { const { data: cd, error: ce } = await sb.rpc("join_as_coach", { code: cj }); try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} toast(ce ? ce.message : cd ? "Request sent. The head coach needs to approve you" : "That coach code doesn't match a team"); }
+      const { data: teams, error: te } = await sb.from("teams").select(TEAM_COLS).eq("coach_id", uid).order("created_at"); if (te) throw te;
+      S.team = teams[0] || null; S.pendingCoach = false;
+      if (!S.team) { const { data: tc } = await sb.from("team_coaches").select(`team_id, approved, teams(${TEAM_COLS})`).eq("coach_id", uid).limit(1);
+        const row = tc?.[0]; if (row && row.approved === false) S.pendingCoach = true; else S.team = row?.teams || null; }
+      await withCodes(S.team);
       S.isHead = !!S.team && S.team.coach_id === uid;
       if (S.team) { await loadMembers(); maybeCleanup(); maybeCheckPlan(); }
     } else {
       const code = pendingJoin();
-      if (code) { const { error: je } = await sb.rpc("join_team", { code }); clearJoin(); if (je) toast(je.message); else toast("You joined the team"); }
+      if (code) { const { data: jd, error: je } = await sb.rpc("join_team", { code }); clearJoin(); if (je) toast(je.message); else toast(jd ? "You joined the team" : "That invite code doesn't match a team"); }
       const { data: mem, error: me2 } = await sb.from("team_members").select("*, teams(name, coach_id, brand_color, logo_path)").eq("athlete_id", uid).limit(1); if (me2) throw me2;
       S.membership = mem[0] || null;
       if (S.membership) { const { data: c } = await sb.from("profiles").select("full_name").eq("id", S.membership.teams.coach_id).maybeSingle(); S.coachName = c?.full_name || "your coach"; }
@@ -226,6 +232,7 @@ async function boot(session) {
 async function loadMembers() {
   const { data, error } = await sb.from("team_members").select("*, profiles(*)").eq("team_id", S.team.id); if (error) throw error;
   S.members = data.sort((a, b) => (a.profiles?.full_name || "").localeCompare(b.profiles?.full_name || ""));
+  try { const { data: notes, error: ne } = await sb.from("member_notes").select("athlete_id, notes").eq("team_id", S.team.id); if (!ne) { const map = Object.fromEntries((notes || []).map(n => [n.athlete_id, n.notes])); for (const m of S.members) m.coach_notes = map[m.athlete_id] ?? null; } } catch (e) {}
 }
 
 function render() {
@@ -429,7 +436,7 @@ async function rAthlete() {
     <div id="bw" style="margin-top:10px"></div>
     <h2>Team leaderboard</h2><div id="board"><p class="muted"><span class="spin"></span></p></div>
     <h2>My sets</h2><div class="list" id="feed"><p class="muted"><span class="spin"></span></p></div>`;
-  if (!m) { $("joinForm").onsubmit = async e => { e.preventDefault(); const code = $("jCode").value.trim(); if (!code) { $("jErr").textContent = "Enter the code from your coach."; return; } const { error } = await sb.rpc("join_team", { code }); if (error) { $("jErr").textContent = error.message; return; } toast("You're on the team"); boot(S.session); }; return; }
+  if (!m) { $("joinForm").onsubmit = async e => { e.preventDefault(); const code = $("jCode").value.trim(); if (!code) { $("jErr").textContent = "Enter the code from your coach."; return; } const { data: jd, error } = await sb.rpc("join_team", { code }); if (error) { $("jErr").textContent = error.message; return; } if (!jd) { $("jErr").textContent = "That code doesn't match a team. Check it with your coach."; return; } toast("You're on the team"); boot(S.session); }; return; }
   renderProgress(me.id, "athlete");
   athleteExtras(m).catch(e => console.error(e));
   try { const sets = await fetchSets({ athlete: me.id }); $("feed").innerHTML = sets.length ? sets.map(s => setCard(s)).join("") : `<div class="empty">No sets yet. Tap <b>+ Log a set</b> after your next top set.</div>`; } catch (e) { fail(e); }
@@ -513,13 +520,18 @@ function profileForm() {
 // ---------- COACH ----------
 async function rCoach() {
   $("fab").hidden = true;
+  if (!S.team && S.pendingCoach) {
+    $("tabs").hidden = true;
+    $("main").innerHTML = `<h1>Waiting for approval</h1><div class="card"><p style="margin-top:0">Your request to coach this team has been sent. The head coach needs to approve you in their Team tab before you can see any lifters.</p><button class="btn ghost full" data-act="reload">Check again</button><button class="link small" style="margin-top:10px" data-act="cancelCoachReq">Cancel request</button></div>`;
+    return;
+  }
   if (!S.team) {
     $("tabs").hidden = true;
     $("main").innerHTML = `<h1>Set up your team</h1><p class="muted">Create your team, then send the invite link to your lifters.</p>
     <form class="card" id="tf"><label for="tN">Team name</label><input id="tN" placeholder="e.g. Iron Temple Powerlifting" required><p class="err" id="tErr" aria-live="polite"></p><button class="btn full">Create team</button></form>
     <h2>Coaching with someone else?</h2><div class="card"><p class="small muted" style="margin-top:0">Ask the head coach for their coach code.</p><input id="jcCode" placeholder="Coach code" autocapitalize="characters" aria-label="Coach code"><p class="err" id="jcErr" aria-live="polite"></p><button class="btn ghost full" data-act="joinCoach">Join as a coach</button></div>`;
     $("tf").onsubmit = async e => { e.preventDefault(); const name = $("tN").value.trim(); if (!name) { $("tErr").textContent = "Give your team a name."; return; }
-      const { data, error } = await sb.from("teams").insert({ coach_id: S.me.id, name }).select().single(); if (error) { $("tErr").textContent = error.message; return; }
+      const { data, error } = await sb.from("teams").insert({ coach_id: S.me.id, name }).select(TEAM_COLS).single(); if (data) await withCodes(data); if (error) { $("tErr").textContent = error.message; return; }
       S.team = data; S.isHead = true; S.members = []; S.coachTab = "team"; render(); };
     return;
   }
@@ -601,9 +613,11 @@ async function rAthleteDetail() {
     <button class="btn danger full" style="margin-top:20px" data-act="removeAthlete">Remove from team</button>`;
   $("mf").onsubmit = async e => { e.preventDefault(); const prog = $("mProg").value.trim();
     if (prog && !/^https:\/\//.test(prog)) { $("mErr").textContent = "The program link should start with https://"; return; }
-    const up = { meet_name: $("mMeet").value.trim() || null, meet_date: $("mDate").value || null, program_url: prog || null, monthly_fee: num($("mFee").value), paid_until: $("mPaid").value || null, coach_notes: $("mNotes").value.trim() || null };
+    const up = { meet_name: $("mMeet").value.trim() || null, meet_date: $("mDate").value || null, program_url: prog || null, monthly_fee: num($("mFee").value), paid_until: $("mPaid").value || null };
+    const notes = $("mNotes").value.trim() || null;
     const { error } = await sb.from("team_members").update(up).eq("team_id", S.team.id).eq("athlete_id", m.athlete_id); if (error) { $("mErr").textContent = error.message; return; }
-    Object.assign(m, up); toast("Saved"); rAthleteDetail(); };
+    if (notes !== (m.coach_notes || null)) { const { error: ne } = await sb.from("member_notes").upsert({ team_id: S.team.id, athlete_id: m.athlete_id, notes, updated_at: new Date().toISOString() }); if (ne) { $("mErr").textContent = ne.message; return; } }
+    Object.assign(m, up, { coach_notes: notes }); toast("Saved"); rAthleteDetail(); };
   renderProgress(m.athlete_id, "coach");
   coachMeetExtras(m).catch(e => console.error(e));
   try { const sets = await fetchSets({ athlete: m.athlete_id }); $("feed").innerHTML = sets.length ? sets.map(s => setCard(s)).join("") : `<div class="empty">No sets logged yet.</div>`; } catch (e) { fail(e); }
@@ -634,7 +648,7 @@ async function rTeam() {
   loadAnnouncements(t.id).then(l => { if ($("annList")) $("annList").innerHTML = annHTML(l); });
   boardHTML().then(h => { if ($("board")) $("board").innerHTML = h; }).catch(() => { if ($("board")) $("board").innerHTML = `<div class="empty">Couldn't load the leaderboard.</div>`; });
   const cs = await loadCoaches(); S.names = Object.fromEntries(cs.map(c => [c.id, c.name]));
-  if ($("coachList")) $("coachList").innerHTML = cs.map(c => `<div class="row sp" style="padding:6px 0"><span class="row" style="gap:10px">${avatar(c.name)}<span><b>${esc(c.name)}</b><br><span class="small muted">${c.head ? "Head coach" : "Coach"}${c.id === S.me.id ? " · you" : ""}</span></span></span>${S.isHead && !c.head ? `<button class="link small" data-act="rmCoach" data-id="${c.id}">Remove</button>` : ""}</div>`).join("")
+  if ($("coachList")) $("coachList").innerHTML = cs.map(c => `<div class="row sp" style="padding:6px 0"><span class="row" style="gap:10px">${avatar(c.name)}<span><b>${esc(c.name)}</b><br><span class="small ${c.pending ? "warn" : "muted"}">${c.head ? "Head coach" : c.pending ? "Waiting for your approval" : "Coach"}${c.id === S.me.id ? " · you" : ""}</span></span></span>${S.isHead && !c.head ? `<span class="row" style="gap:10px">${c.pending ? `<button class="btn" style="min-height:38px;padding:0 12px" data-act="okCoach" data-id="${c.id}">Approve</button>` : ""}<button class="link small" data-act="rmCoach" data-id="${c.id}">${c.pending ? "Decline" : "Remove"}</button></span>` : ""}</div>`).join("")
     + (S.isHead ? `<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:12px"><div class="small muted" style="font-weight:600">Coach code</div><div class="code" style="font-size:28px">${esc(t.coach_code || "")}</div><p class="small muted" style="margin:0 0 10px">Assistant coaches use this link. They can review sets, reply and edit programs.</p><button class="btn ghost full" data-act="copyCoach">Copy coach invite link</button></div>` : "");
 }
 async function athleteExtras(m) {
@@ -989,9 +1003,9 @@ async function boardHTML() {
 async function loadAnnouncements(teamId, limit = 5) { const { data } = await sb.from("announcements").select("id, body, created_at, author_id, profiles(full_name)").eq("team_id", teamId).order("created_at", { ascending: false }).limit(limit); return data || []; }
 const annHTML = list => list.map(a => `<div class="ann"><div class="small muted"><b>${esc(a.profiles?.full_name || "Coach")}</b> · ${ago(a.created_at)}</div><p>${esc(a.body)}</p>${S.me.role === "coach" ? `<button class="link small" data-act="delAnn" data-id="${a.id}">Delete</button>` : ""}</div>`).join("");
 async function loadCoaches() {
-  const { data: asst } = await sb.from("team_coaches").select("coach_id, profiles(full_name)").eq("team_id", S.team.id);
+  const { data: asst } = await sb.from("team_coaches").select("coach_id, approved, profiles(full_name)").eq("team_id", S.team.id);
   const { data: head } = await sb.from("profiles").select("id, full_name").eq("id", S.team.coach_id).maybeSingle();
-  return [{ id: S.team.coach_id, name: head?.full_name || "Head coach", head: true }, ...(asst || []).map(a => ({ id: a.coach_id, name: a.profiles?.full_name || "Coach" }))];
+  return [{ id: S.team.coach_id, name: head?.full_name || "Head coach", head: true }, ...(asst || []).map(a => ({ id: a.coach_id, name: a.profiles?.full_name || "Coach", pending: a.approved === false }))];
 }
 const coachLink = () => location.origin + location.pathname + "?coach=" + S.team.coach_code;
 
@@ -1067,14 +1081,16 @@ document.addEventListener("click", async e => {
       const t = targetKg(it, S.me, c.st);
       logSetForm({ lift: it.lift, w: t, reps: it.reps, rpe: it.rpe || 8, planRef: key + ":" + b.dataset.k, video: it.video && +b.dataset.k === it.sets - 1 }); }
     // team
-    else if (a === "brandColor") { const { error } = await sb.from("teams").update({ brand_color: b.dataset.c }).eq("id", S.team.id); if (error) throw error; S.team.brand_color = b.dataset.c; rTeam(); }
+    else if (a === "brandColor") { if (!/^#[0-9a-f]{6}$/i.test(b.dataset.c || "")) return; const { error } = await sb.from("teams").update({ brand_color: b.dataset.c }).eq("id", S.team.id); if (error) throw error; S.team.brand_color = b.dataset.c; rTeam(); }
     else if (a === "brandLogo") $("logoIn").click();
     else if (a === "copyCoach") { try { await navigator.clipboard.writeText(coachLink()); toast("Coach invite link copied"); } catch (er) { open(`<h2 style="margin-top:4px">Copy this link</h2><textarea readonly style="min-height:90px">${esc(coachLink())}</textarea>`); } }
+    else if (a === "cancelCoachReq") { const { error } = await sb.from("team_coaches").delete().eq("coach_id", S.me.id); if (error) throw error; await boot(S.session); }
+    else if (a === "okCoach") { const { error } = await sb.from("team_coaches").update({ approved: true }).eq("team_id", S.team.id).eq("coach_id", b.dataset.id); if (error) throw error; rTeam(); toast("Coach approved"); }
     else if (a === "rmCoach") { if (!confirm("Remove this coach from the team?")) return; const { error } = await sb.from("team_coaches").delete().eq("team_id", S.team.id).eq("coach_id", b.dataset.id); if (error) throw error; rTeam(); toast("Coach removed"); }
     else if (a === "leaveTeam") { if (!confirm("Leave " + S.team.name + "?")) return; const { error } = await sb.from("team_coaches").delete().eq("team_id", S.team.id).eq("coach_id", S.me.id); if (error) throw error; await boot(S.session); }
     else if (a === "delAnn") { const { error } = await sb.from("announcements").delete().eq("id", b.dataset.id); if (error) throw error; b.closest(".ann")?.remove(); }
     else if (a === "dismissAnn") { lsSet("wl-ann-seen", b.dataset.t); $("annBox")?.remove(); }
-    else if (a === "joinCoach") { const code = $("jcCode").value.trim(); if (!code) return; const { error } = await sb.rpc("join_as_coach", { code }); if (error) { $("jcErr").textContent = error.message; return; } toast("You joined the team as a coach"); await boot(S.session); }
+    else if (a === "joinCoach") { const code = $("jcCode").value.trim(); if (!code) return; const { data: cd, error } = await sb.rpc("join_as_coach", { code }); if (error) { $("jcErr").textContent = error.message; return; } if (!cd) { $("jcErr").textContent = "That coach code doesn't match a team."; return; } toast("Request sent. The head coach needs to approve you"); await boot(S.session); }
   } catch (er) { fail(er); b.disabled = false; }
 });
 document.addEventListener("change", async e => {
@@ -1102,7 +1118,7 @@ document.addEventListener("submit", async e => {
 const BUY_URL = "https://onyxlab.gumroad.com/l/rymrw";
 const TIERS = [[10, 25], [25, 49], [50, 69], [100, 99]];
 const buyLink = () => `${BUY_URL}?wanted=true&team=${encodeURIComponent(S.team.id)}${S.session?.user?.email ? "&email=" + encodeURIComponent(S.session.user.email) : ""}`;
-async function refreshTeam() { if (!S.team) return; const { data } = await sb.from("teams").select("*").eq("id", S.team.id).maybeSingle(); if (!data) return; const before = S.team.plan_limit; S.team = data; if ($("planCard")) $("planCard").innerHTML = planCardHTML(); if (data.plan_limit > before && S.waitingPay) { S.waitingPay = false; toast(`Plan unlocked: up to ${data.plan_limit} lifters`); } }
+async function refreshTeam() { if (!S.team) return; const { data } = await sb.from("teams").select(TEAM_COLS).eq("id", S.team.id).maybeSingle(); if (!data) return; await withCodes(data); const before = S.team.plan_limit; S.team = data; if ($("planCard")) $("planCard").innerHTML = planCardHTML(); if (data.plan_limit > before && S.waitingPay) { S.waitingPay = false; toast(`Plan unlocked: up to ${data.plan_limit} lifters`); } }
 const teamFull = () => S.team && !S.team.comp && S.members.length >= (S.team.plan_limit || 3);
 function planCardHTML() {
   const t = S.team; if (!t) return ""; const n = S.members.length, lim = t.plan_limit || 3;
@@ -1134,7 +1150,7 @@ document.addEventListener("submit", async e => {
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; $("licE").textContent = "";
   try { const { data, error } = await sb.functions.invoke("license", { body: { action: "activate", key } }); if (error) throw error;
     if (!data?.ok) { $("licE").textContent = data?.error || "Couldn't activate that key."; return; }
-    const { data: t } = await sb.from("teams").select("*").eq("id", S.team.id).single(); if (t) S.team = t; toast(data.message || "Plan unlocked"); rTeam();
+    const { data: t } = await sb.from("teams").select(TEAM_COLS).eq("id", S.team.id).single(); if (t) S.team = await withCodes(t); toast(data.message || "Plan unlocked"); rTeam();
   } catch (er) { $("licE").textContent = "Couldn't reach the server. Try again."; } finally { btn.disabled = false; btn.textContent = "Activate"; }
 });
 
