@@ -1,0 +1,19 @@
+# Local Supabase CLI settings. Login, email and CAPTCHA settings live in the
+# Supabase dashboard and are not recorded here: do not run `supabase config push`.
+project_id = "whitelight"
+
+[db]
+major_version = 17
+
+[functions.license]
+verify_jwt = true
+
+[functions.notify]
+verify_jwt = true
+
+[functions.cleanup]
+verify_jwt = true
+
+# Gumroad calls this one and has no WhiteLight login, so it must stay false.
+[functions.gumroad-ping]
+verify_jwt = false
