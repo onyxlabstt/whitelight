@@ -1,6 +1,6 @@
 # WhiteLight backend
 
-A copy of what runs in the live Supabase project, taken on 29 December 2026 (v1.98.2).
+A copy of what runs in the live Supabase project, as of 29 December 2026 (v1.98.3).
 
 - `migrations/`: every database change in order: tables, access rules, and the functions the app calls.
 - `functions/`: the four server functions: `notify`, `license`, `gumroad-ping` and `cleanup`.
