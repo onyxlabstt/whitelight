@@ -43,10 +43,10 @@ language sql stable security definer set search_path = '' as $$
     where athlete_id = (select auth.uid());
 $$;
 
--- The live "teams read" policy (v193) also had a raw `coach_id = auth.uid()` branch that
--- bypassed my_teams() and leaked the team row (including coach_code) to an aal1 coach.
--- Rely on the now-gated my_teams() alone; a coach's own team is in it once they reach aal2,
--- and a member still sees their team through the team_members branch.
+-- The live "teams read" policy (v193) has a direct coach_id branch. Keep it, because
+-- creating a team returns the new row and my_teams() can't see a row created in the same
+-- statement, but require aal2 on it so a password-only coach can't read the team row.
 drop policy if exists "teams read" on public.teams;
 create policy "teams read" on public.teams for select to authenticated
-  using (id in (select private.my_teams()));
+  using ((coach_id = (select auth.uid()) and (select auth.jwt()->>'aal') = 'aal2')
+         or id in (select private.my_teams()));

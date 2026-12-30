@@ -58,7 +58,7 @@ declare tid uuid; uid uuid := (select auth.uid());
 begin
   if uid is null then raise exception 'Not signed in'; end if;
   if not exists(select 1 from public.profiles where id = uid and role = 'coach') then raise exception 'Only coach accounts can join as a coach'; end if;
-  if (select auth.jwt()->>'aal') <> 'aal2' then raise exception 'Set up two-factor sign-in first'; end if;
+  if (select auth.jwt()->>'aal') is distinct from 'aal2' then raise exception 'Set up two-factor sign-in first'; end if;
   if (select count(*) from private.join_attempts where user_id = uid and not ok and at > now() - interval '1 hour') >= 10 then
     raise exception 'Too many tries. Wait an hour and try again.'; end if;
   select id into tid from public.teams where coach_code = upper(trim(code));
