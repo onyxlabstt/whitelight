@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.4";
+const APP_VERSION = "1.99.5";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -67,7 +67,7 @@ const clearJoin = () => { try { localStorage.removeItem("wl-join"); } catch (e) 
 
 // ---------- AUTH ----------
 // a password box with a button to show what was typed (hidden again every time the screen opens)
-const pwField = (id, attrs) => `<div class="pw"><input id="${id}" type="password" ${attrs}><button type="button" data-act="eye" data-for="${id}" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button></div>`;
+const pwField = (id, attrs) => `<div class="pw"><input id="${id}" name="password" type="password" ${attrs}><button type="button" data-act="eye" data-for="${id}" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button></div>`;
 const cleanCode = c => String(c || "").replace(/[\s-]+/g, "").toUpperCase();
 const codeHTML = c => `<div class="code">${(String(c || "").match(/.{1,4}/g) || []).map(x => `<span>${esc(x)}</span>`).join("")}</div>`;
 // Bot protection (v1.98): Cloudflare Turnstile, only when a site key is set
@@ -92,7 +92,7 @@ function rAuth(mode = "in", msg = "") {
   <form id="authForm" class="card" novalidate>
     ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" autocomplete="name" required>
     <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>` : ""}
-    <label for="aEmail">Email</label><input id="aEmail" type="email" autocomplete="email" required>
+    <label for="aEmail">Email</label><input id="aEmail" name="username" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     <label for="aPass">Password</label>${pwField("aPass", `autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12)}" required`)}${mode === "up" ? `<p class="small dim" id="pwHint" style="margin:4px 0 0">At least ${S.signupRole === "coach" ? 8 : 12} characters.</p>` : ""}
     ${TURNSTILE_SITE ? `<div id="cfBox" style="margin-top:12px;min-height:65px"></div>` : ""}
     <p class="err" id="aErr" aria-live="polite">${esc(msg)}</p>
@@ -1899,7 +1899,7 @@ $("fab").onclick = logSetForm;
 document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible" || !S.me) return; if ($("mdBox")) return void meetSync(); if ($("pmOut")) return; if ($("sheet").hidden) render(); else if (S.openSet) refreshThread(); });
 
 sb.auth.onAuthStateChange((event, session) => {
-  if (event === "PASSWORD_RECOVERY") { const min = session?.user?.user_metadata?.role === "coach" ? 8 : 12; open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf">${pwField("npw", `minlength="${min}" autocomplete="new-password" aria-label="New password" placeholder="At least ${min} characters"`)}<p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
+  if (event === "PASSWORD_RECOVERY") { const min = session?.user?.user_metadata?.role === "coach" ? 8 : 12; open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf"><input type="email" name="username" autocomplete="username" value="${esc(session?.user?.email || "")}" readonly tabindex="-1" aria-hidden="true" class="sr">${pwField("npw", `minlength="${min}" autocomplete="new-password" aria-label="New password" placeholder="At least ${min} characters"`)}<p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
     $("npf").onsubmit = async ev => { ev.preventDefault(); if ($("npw").value.length < min) { $("npErr").textContent = `Use at least ${min} characters.`; return; } const { error } = await sb.auth.updateUser({ password: $("npw").value }); if (error) { $("npErr").textContent = error.message; return; } close(); toast("Password updated"); }; return; }
   if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "INITIAL_SESSION") setTimeout(() => boot(session), 0);
 });
