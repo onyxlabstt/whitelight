@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "2.0.0";
+const APP_VERSION = "1.99.3";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -823,9 +823,9 @@ function isFresh(s) {
 }
 function markRead(id) { const t = new Date().toISOString(); S.reads = S.reads || {}; S.reads[id] = t; sb.from("set_reads").upsert({ user_id: S.me.id, set_id: id, read_at: t }).then(() => {}, () => {}); }
 
-// ---------- several videos per entry (v2.0) ----------
+// ---------- several videos per entry (v1.99.3) ----------
 const MAX_CLIPS = 5;
-// Every video of an entry, in order. Entries from before v2.0 have only video_path.
+// Every video of an entry, in order. Entries from before v1.99.3 have only video_path.
 const clipsOf = s => { const c = Array.isArray(s.clips) ? s.clips.filter(x => x && typeof x.path === "string") : []; return c.length ? c.map(x => ({ path: x.path, caption: typeof x.caption === "string" ? x.caption : "" })) : s.video_path ? [{ path: s.video_path, caption: "" }] : []; };
 const clipLabel = s => { const n = clipsOf(s).length; return n > 1 ? ` · 🎥 ${n} videos` : n ? " · 🎥 Video" : s.video_deleted ? " · Clip cleared" : ""; };
 function viewerHTML(s) {
@@ -1455,7 +1455,7 @@ document.addEventListener("submit", async e => {
   } catch (er) { $("licE").textContent = "Couldn't reach the server. Try again."; } finally { btn.disabled = false; btn.textContent = "Activate"; }
 });
 
-// ---------- v2.0: Plate Math (gym inventory, kg / lb / mixed, reverse, warm-up), max calculator, share picture; v1.97: rest timer, PR card, Needs you, export ----------
+// ---------- v1.99.3: Plate Math (gym inventory, kg / lb / mixed, reverse, warm-up), max calculator, share picture; v1.97: rest timer, PR card, Needs you, export ----------
 const PL = { kg: [[25, "#d4242c"], [20, "#2563eb"], [15, "#f2c230"], [10, "#16a34a"], [5, "#e4e4e7"], [2.5, "#1a1a1a"], [1.25, "#c9c9cf"], [0.5, "#c9c9cf"]],
   lb: [[45, "#2563eb"], [35, "#f2c230"], [25, "#16a34a"], [10, "#e4e4e7"], [5, "#1a1a1a"], [2.5, "#c9c9cf"]] };
 const BARS = { kg: [20, 15, 25], lb: [45, 35, 55] }, LIGHT = ["#f2c230", "#e4e4e7", "#c9c9cf"], MAX_KG = 1000, MAX_PAIRS = 10;

@@ -1,4 +1,4 @@
--- v2.0: several videos per logged entry, each with an optional caption.
+-- v1.99.3: several videos per logged entry, each with an optional caption.
 -- sets.clips holds every video in order: [{ "path": "...", "caption": "..." }]. video_path stays
 -- as the first one, so older rows (clips = []) and older app versions keep working.
 alter table public.sets add column if not exists clips jsonb not null default '[]'::jsonb;

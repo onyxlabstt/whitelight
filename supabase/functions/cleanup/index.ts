@@ -29,7 +29,7 @@ Deno.serve(async (req) => {
     const { data: old } = await admin.from("sets").select("id, video_path, clips").in("athlete_id", ath)
       .not("video_path", "is", null).eq("starred", false).not("reviewed_at", "is", null).lt("reviewed_at", cutoff).limit(200);
     if (!old?.length) return json({ ok: true, deleted: 0 });
-    // every video of the entry (v2.0), up to 5 each
+    // every video of the entry (v1.99.3), up to 5 each
     const paths = [...new Set(old.flatMap((s: any) => [s.video_path, ...(Array.isArray(s.clips) ? s.clips.map((c: any) => c?.path) : [])]).filter((p: any) => typeof p === "string"))] as string[];
     const { error: se } = await admin.storage.from("clips").remove(paths);
     if (se) { console.error(se); return json({ error: "Storage error" }, 500); }

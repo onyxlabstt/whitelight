@@ -1,4 +1,4 @@
--- v2.0: the talk about a red-lighted attempt, between a lifter and their coach.
+-- v1.99.3: the talk about a red-lighted attempt, between a lifter and their coach.
 -- Kept in its own table (not in meet_plans.data, which both people can edit), so nobody can change
 -- or fake what the other person wrote. Coaches need two-factor through private.is_coach_of().
 create table if not exists public.meet_notes(
