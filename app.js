@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.5";
+const APP_VERSION = "1.99.6";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -19,7 +19,7 @@ async function confirmJoin(code, as) {
   } catch (e) { return false; }
 }
 const TEAM_COLS = "id, coach_id, name, created_at, brand_color, logo_path, plan_limit, comp, license_tier, license_status, license_checked_at";
-// v1.98.1: invite and coach codes, licence key and billing email only come from the server, and only to coaches of the team
+// v1.98.1: invite and coach codes, licence key and subscription id only come from the server, and only to coaches of the team
 async function withCodes(t) { if (!t) return t; try { const { data } = await sb.rpc("team_codes", { tid: t.id }); const c = Array.isArray(data) ? data[0] : data; if (c) Object.assign(t, c); } catch (e) {} return t; }
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: (u, o = {}) => fetch(u, { ...o, cache: "no-store" }) } });
 const $ = id => document.getElementById(id);
@@ -78,6 +78,25 @@ function mountCaptcha() {
 }
 const captcha = async () => TURNSTILE_SITE ? S.cfTok || null : null;
 function captchaReset() { S.cfTok = null; try { window.turnstile && S.cf != null && window.turnstile.reset(S.cf); } catch (e) {} }
+// Age check (v1.99.6): WhiteLight is for 13 and over. The date of birth is checked here on the phone and never sent or saved;
+// the account only remembers that the check was passed.
+const MIN_AGE = 13;
+const dobField = `<label for="aDob">Date of birth</label><input id="aDob" type="date" autocomplete="bday" max="${today()}" required><p class="small dim" style="margin:4px 0 0">Only used to check your age. We don't save it.</p>`;
+function ageOf(v) { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(v || ""); if (!m) return null; const [ty, tm, td] = today().split("-").map(Number); const n = ty - m[1] - (tm < +m[2] || (tm === +m[2] && td < +m[3]) ? 1 : 0); return n >= 0 && n <= 120 ? n : null; }
+const TOO_YOUNG = "You can't use WhiteLight right now.";
+const ageBlocked = () => Date.now() - lsGet("wl-age", 0) < 864e5; // a "no" sticks for a day, so changing the date and trying again doesn't work
+function rAgeCheck(session) {
+  $("tabs").hidden = true; $("fab").hidden = true; $("topRight").innerHTML = "";
+  const no = ageBlocked();
+  $("main").innerHTML = `<div class="authhero">${bigLights(170)}</div><h1 style="text-align:center">${no ? "Sorry" : "One quick check"}</h1>
+    ${no ? `<div class="card"><p style="margin-top:0">${TOO_YOUNG}</p><p class="muted">You can delete your account and everything in it, or sign out.</p><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div>`
+      : `<form id="ageF" class="card" novalidate>${dobField}<p class="err" id="ageErr" aria-live="polite"></p><button class="btn full">Continue</button></form>`}
+    <p class="small dim" style="text-align:center;margin-top:16px"><a href="privacy.html" style="color:var(--ink)">Privacy policy</a> · <button class="link" data-act="signout" style="padding:0">Sign out</button></p>`;
+  if (!no) $("ageF").onsubmit = async e => { e.preventDefault(); const n = ageOf($("aDob").value); if (n == null) { $("ageErr").textContent = "Enter your date of birth."; return; }
+    if (n < MIN_AGE) { lsSet("wl-age", Date.now()); return rAgeCheck(session); }
+    const { data, error } = await sb.auth.updateUser({ data: { age_ok: true } }); if (error) { $("ageErr").textContent = error.message; return; }
+    boot({ ...session, user: { ...(data?.user || session.user), user_metadata: { ...session.user.user_metadata, age_ok: true } } }); };
+}
 function rAuth(mode = "in", msg = "") {
   $("fab").hidden = true; $("topRight").innerHTML = "";
   const code = pendingJoin();
@@ -91,7 +110,7 @@ function rAuth(mode = "in", msg = "") {
   <div class="seg"><button data-act="authmode" data-m="in" aria-pressed="${mode === "in"}">Sign in</button><button data-act="authmode" data-m="up" aria-pressed="${mode === "up"}">Create account</button></div>
   <form id="authForm" class="card" novalidate>
     ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" autocomplete="name" required>
-    <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>` : ""}
+    <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>${dobField}` : ""}
     <label for="aEmail">Email</label><input id="aEmail" name="username" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     <label for="aPass">Password</label>${pwField("aPass", `autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12)}" required`)}${mode === "up" ? `<p class="small dim" id="pwHint" style="margin:4px 0 0">At least ${S.signupRole === "coach" ? 8 : 12} characters.</p>` : ""}
     ${TURNSTILE_SITE ? `<div id="cfBox" style="margin-top:12px;min-height:65px"></div>` : ""}
@@ -99,7 +118,8 @@ function rAuth(mode = "in", msg = "") {
     <button class="btn full" id="aBtn">${mode === "in" ? "Sign in" : "Create account"}</button>
     ${mode === "in" ? `<button type="button" class="link" data-act="forgot">Forgot password?</button>` : ""}
   </form>
-  <p class="small dim" style="text-align:center;margin-top:16px">Are you a coach? <a href="coaches.html" style="color:var(--ink)">See what WhiteLight does for coaches</a></p>`;
+  <p class="small dim" style="text-align:center;margin-top:16px">Are you a coach? <a href="coaches.html" style="color:var(--ink)">See what WhiteLight does for coaches</a></p>
+  <p class="small dim" style="text-align:center;margin-top:0"><a href="privacy.html" style="color:var(--ink)">Privacy policy</a></p>`;
   if (TURNSTILE_SITE) mountCaptcha();
   $("authForm").onsubmit = async e => {
     e.preventDefault(); const email = $("aEmail").value.trim(), password = $("aPass").value, btn = $("aBtn");
@@ -112,7 +132,9 @@ function rAuth(mode = "in", msg = "") {
         const { error } = await sb.auth.signInWithPassword({ email, password, options: captchaToken ? { captchaToken } : undefined }); captchaReset(); if (error) throw error;
       } else {
         const name = $("aName").value.trim(); if (!name) throw new Error("Enter your name.");
-        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete" }, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }); captchaReset();
+        const age = ageOf($("aDob").value); if (age == null) throw new Error("Enter your date of birth.");
+        if (age < MIN_AGE) lsSet("wl-age", Date.now()); if (ageBlocked()) throw new Error(TOO_YOUNG);
+        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete", age_ok: true }, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }); captchaReset();
         if (error) throw error;
         if (!data.session) { rAuth("in", ""); $("main").insertAdjacentHTML("afterbegin", `<div class="card" style="margin-bottom:14px;border-color:#fff"><b>Check your email</b><p class="muted" style="margin:4px 0 0">We sent a link to ${esc(email)}. Tap it to confirm, then sign in here.</p></div>`); return; }
       }
@@ -248,6 +270,30 @@ async function shrinkVideo(file, onProg) {
     } catch (e) { finish(null); }
   });
 }
+// Phones write the place a video was filmed into the file. This blanks those notes (moov/udta/meta/uuid boxes) before upload; the picture and sound aren't touched.
+async function stripPlace(file) {
+  if (!/mp4|quicktime|m4v|3gpp/.test(file.type) && !/\.(mp4|mov|m4v|3gp)$/i.test(file.name || "")) return file;
+  const tag = (d, o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3)), NOTE = ["udta", "meta", "uuid"];
+  const head = (d, o, left) => { let size = d.getUint32(o), h = 8; if (size === 1) { if (left < 16) return null; size = d.getUint32(o + 8) * 4294967296 + d.getUint32(o + 12); h = 16; } else if (size === 0) size = left; return size >= h && size <= left ? { size, h, t: tag(d, o + 4) } : null; };
+  const blank = (u8, o, b) => { u8.set([102, 114, 101, 101], o + 4); u8.fill(0, o + b.h, o + b.size); }; // rename to "free" and zero it, so nothing else in the file moves
+  const walk = (buf, from, to) => { const d = new DataView(buf), u8 = new Uint8Array(buf); for (let o = from; o + 8 <= to;) { const b = head(d, o, to - o); if (!b) return; if (NOTE.includes(b.t)) blank(u8, o, b); else if (b.t === "moov" || b.t === "trak") walk(buf, o + b.h, o + b.size); o += b.size; } };
+  const out = []; let changed = false;
+  for (let o = 0; o + 8 <= file.size;) {
+    const d = new DataView(await file.slice(o, o + 16).arrayBuffer()), b = head(d, 0, file.size - o); if (!b) return file;
+    if ((b.t === "moov" || NOTE.includes(b.t)) && b.size < 100 * 1048576) { const buf = await file.slice(o, o + b.size).arrayBuffer(); walk(buf, 0, b.size); out.push(buf); changed = true; } else out.push(file.slice(o, o + b.size));
+    o += b.size;
+  }
+  return changed ? new File(out, file.name || "clip.mp4", { type: file.type || "video/mp4" }) : file;
+}
+// Redraws a logo, which drops any photo data (place, phone, time) that came with it. Logos are public, so this matters.
+async function cleanLogo(file) {
+  const u = URL.createObjectURL(file); try {
+    const im = new Image(); await new Promise((ok, no) => { im.onload = ok; im.onerror = () => no(new Error("Couldn't read that image")); im.src = u; });
+    const k = Math.min(1, 512 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    const b = await new Promise(ok => c.toBlob(ok, "image/png")); if (!b) throw new Error("Couldn't read that image"); return b;
+  } finally { URL.revokeObjectURL(u); }
+}
 // Uploads straight to storage so we can show real progress.
 async function uploadClip(path, blob, onProg, bucket = "clips") {
   const { data: { session } } = await sb.auth.getSession();
@@ -292,6 +338,8 @@ async function boot(session) {
     const uid = session.user.id;
     let { data: me, error } = await sb.from("profiles").select("*").eq("id", uid).single(); if (error) throw error;
     S.me = me;
+    const ageOk = session.user.user_metadata?.age_ok === true; // accounts made before v1.99.6 are asked once
+    if (me.role !== "coach" && !ageOk) return rAgeCheck(session);
     if (me.role === "coach") {
       // Two-factor is required for coaches, and the database enforces it (aal2).
       // Make them enrol or enter their code before any team data is requested.
@@ -304,6 +352,7 @@ async function boot(session) {
         }
         S.has2FA = true;
       } catch (e) { return render2FAEnroll(); }
+      if (!ageOk) return rAgeCheck(session);
       let cj = null; try { cj = localStorage.getItem("wl-coachjoin"); } catch (e) {}
       if (cj && !(await confirmJoin(cj, "coach"))) { try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} }
       else if (cj) { const { data: cd, error: ce } = await sb.rpc("join_as_coach", { code: cj }); try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} toast(ce ? ce.message : cd ? "Request sent. The head coach needs to approve you" : "That coach code doesn't match a team"); }
@@ -593,12 +642,12 @@ function logSetForm(pre) {
         if (v.path) continue; // already uploaded before a failed try
         const file = v.file, of = list.length > 1 ? `Video ${n + 1} of ${list.length} · ` : "";
         setP(of + "Shrinking…", 0, "Keep WhiteLight open until it's done.");
-        const out = await shrinkVideo(file, f => setP(of + "Shrinking…", f, "Keep WhiteLight open until it's done."));
+        const small = await shrinkVideo(file, f => setP(of + "Shrinking…", f, "Keep WhiteLight open until it's done.")), same = small === file, out = await stripPlace(small);
         if (out.size > 50 * 1048576) throw new Error(`${list.length > 1 ? "Video " + (n + 1) : "This video"} is still over 50 MB after shrinking. Trim it shorter and try again.`);
-        const ext = out === file ? ((file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "mp4") : out.name.split(".").pop();
+        const ext = same ? ((file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "mp4") : out.name.split(".").pop();
         const path = `${S.me.id}/${crypto.randomUUID()}.${ext}`, typed = out.type ? out : new Blob([out], { type: "video/mp4" });
         setP(of + "Uploading…", 0, "0 of " + mb(typed.size));
-        await uploadClip(path, typed, f => setP(of + "Uploading…", f, mb(typed.size * f) + " of " + mb(typed.size) + (out !== file ? " · shrunk from " + mb(file.size) : "")));
+        await uploadClip(path, typed, f => setP(of + "Uploading…", f, mb(typed.size * f) + " of " + mb(typed.size) + (!same ? " · shrunk from " + mb(file.size) : "")));
         v.path = path; setP(of + "Uploaded", 1, "");
       }
       const clips = list.map(v => ({ path: v.path, caption: v.caption.trim() || null }));
@@ -1413,8 +1462,8 @@ document.addEventListener("change", async e => {
   const t = e.target;
   if (t.id === "logoIn" && t.files[0]) { const f = t.files[0]; if (f.size > 2 * 1048576) return toast("Logo must be under 2 MB");
     if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return toast("Use a PNG, JPG or WebP image");
-    try { const path = `${S.team.id}/logo-${Date.now()}.${f.type.split("/")[1].replace("jpeg", "jpg")}`;
-      await uploadClip(path, f, () => {}, "brand"); const { error } = await sb.from("teams").update({ logo_path: path }).eq("id", S.team.id); if (error) throw error; S.team.logo_path = path; rTeam(); toast("Logo updated"); } catch (er) { fail(er); } }
+    try { const path = `${S.team.id}/logo-${Date.now()}.png`;
+      await uploadClip(path, await cleanLogo(f), () => {}, "brand"); const { error } = await sb.from("teams").update({ logo_path: path }).eq("id", S.team.id); if (error) throw error; S.team.logo_path = path; rTeam(); toast("Logo updated"); } catch (er) { fail(er); } }
 });
 document.addEventListener("submit", async e => {
   if (e.target.id === "bwf") { e.preventDefault(); const v = num($("bwIn").value); if (!(v > 20 && v < 400)) return toast("Enter your bodyweight in kg");
@@ -1429,6 +1478,10 @@ const BUY_URL = "https://onyxlab.gumroad.com/l/rymrw";
 const TIERS = [[10, 25], [25, 49], [50, 69], [100, 99]];
 const buyLink = () => `${BUY_URL}?wanted=true&team=${encodeURIComponent(S.team.id)}${S.session?.user?.email ? "&email=" + encodeURIComponent(S.session.user.email) : ""}`;
 async function refreshTeam() { if (!S.team) return; const { data } = await sb.from("teams").select(TEAM_COLS).eq("id", S.team.id).maybeSingle(); if (!data) return; await withCodes(data); const before = S.team.plan_limit; S.team = data; if ($("planCard")) $("planCard").innerHTML = planCardHTML(); if (data.plan_limit > before && S.waitingPay) { S.waitingPay = false; toast(`Plan unlocked: up to ${data.plan_limit} lifters`); } }
+// Opens the exact Gumroad page with the "Cancel membership" button; without a saved subscription id, their Gumroad library.
+const cancelLink = () => S.team?.gumroad_subscription_id ? `https://app.gumroad.com/subscriptions/${encodeURIComponent(S.team.gumroad_subscription_id)}/manage` : "https://app.gumroad.com/library";
+const paying = () => !!S.isHead && !!S.team?.license_key && ["active", "payment_failed"].includes(S.team.license_status);
+const cancelBtn = () => `<a class="btn ghost full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="${esc(cancelLink())}" target="_blank" rel="noopener" data-paylink="1">Cancel my plan</a>`;
 const teamFull = () => S.team && !S.team.comp && S.members.length >= (S.team.plan_limit || 3);
 function planCardHTML() {
   const t = S.team; if (!t) return ""; const n = S.members.length, lim = t.plan_limit || 3;
@@ -1443,10 +1496,11 @@ function planCardHTML() {
     ${S.isHead ? `${!paid || n >= lim - 1 ? `<div class="tiers">${TIERS.map(([l, p]) => `<div class="tier${l === lim ? " on" : ""}"><b>${l}</b><span class="small muted">lifters</span><span class="pr">$${p}<small>/mo</small></span></div>`).join("")}</div>
       <a class="btn full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="${buyLink()}" target="_blank" rel="noopener" data-paylink="1">${paid ? "Change plan on Gumroad" : "Upgrade on Gumroad"}</a>
       <p class="small muted" style="margin:8px 0 0">Your team unlocks by itself a few seconds after you pay. Come back to WhiteLight and it updates.</p>` : ""}
+      ${paying() ? `${cancelBtn()}<p class="small muted" style="margin:8px 0 0">Opens your membership on Gumroad. Tap Cancel membership there and you won't be charged again. Your team keeps the plan until the end of the month you already paid for.</p>` : ""}
       <details class="lic" style="margin-top:10px"><summary class="small muted">Have a licence key instead?</summary>
       <form id="licF" class="row" style="gap:8px;margin-top:8px"><input id="licK" placeholder="${paid ? "Replace licence key" : "Paste your licence key"}" autocapitalize="characters" autocomplete="off" aria-label="Licence key"><button class="btn ghost" style="min-height:50px;padding:0 14px">Activate</button></form>
       <p class="err" id="licE" aria-live="polite"></p></details>
-      <p class="small dim" style="margin:4px 0 0">Free for a coach and 3 lifters. Billed monthly, cancel any time on Gumroad.</p>`
+      <p class="small dim" style="margin:4px 0 0">Free for a coach and 3 lifters. Paid plans renew every month until you cancel. Cancel any time.</p>`
     : `<p class="small muted" style="margin:8px 0 0">Only the head coach can change the plan.</p>`}</div>`;
 }
 async function maybeCheckPlan(force) {
@@ -1833,7 +1887,7 @@ document.addEventListener("click", async e => {
       ${S.me.role === "athlete" ? `<label>Rest timer after logging a set</label><div class="seg">${[[0, "Off"], [120, "2:00"], [180, "3:00"], [300, "5:00"]].map(([v, l]) => `<button data-act="restLen" data-v="${v}" aria-pressed="${lsGet("wl-rest", 180) === v}">${l}</button>`).join("")}</div>` : ""}
       <button class="btn ghost full" style="margin-bottom:12px" data-act="exportCSV">⬇︎ Export sets (CSV)</button>
       <div class="list">${S.me.role === "coach" ? `<div class="small muted" style="text-align:center">🔐 Two-factor sign-in is on for your coach account</div>` : ""}${pushState() === "granted" ? `<div class="small muted" style="text-align:center">🔔 Notifications are on for this phone</div>` : `<button class="btn full" data-act="enablePush">🔔 Turn on notifications</button>`}<button class="btn ghost full" data-act="editprofile">Edit my details</button><button class="btn ghost full" data-act="refresh">Refresh</button>
-      <button class="btn ghost full" data-act="signout">Sign out</button><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div><p class="small dim" style="text-align:center;margin:14px 0 0">WhiteLight v${APP_VERSION}</p>`);
+      <button class="btn ghost full" data-act="signout">Sign out</button><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div><p class="small dim" style="text-align:center;margin:14px 0 0"><a href="privacy.html" style="color:var(--ink)">Privacy policy</a> · <a href="licences.html" style="color:var(--ink)">Licences</a></p><p class="small dim" style="text-align:center;margin:6px 0 0">WhiteLight v${APP_VERSION}</p>`);
     else if (a === "editprofile") profileForm();
     else if (a === "setunit") { const u = b.dataset.u; const { error } = await sb.from("profiles").update({ unit: u }).eq("id", S.me.id); if (error) throw error;
       if (S.mx?.w && u !== unit()) { const k = toKg(num(S.mx.w)); S.me.unit = u; S.mx.w = k == null ? "" : fromKg(k); }
@@ -1843,12 +1897,15 @@ document.addEventListener("click", async e => {
     else if (a === "enablePush") { close(); await enablePush(); }
     else if (a === "plift") { S.plift = b.dataset.l; if (S.hist && $("prog")) $("prog").innerHTML = progressHTML(S.hist.sets, S.hist.who); }
     else if (a === "hideNbar") { try { localStorage.setItem("wl-nbar-hide", "1"); } catch (er) {} updateNotifBar(); }
-    else if (a === "deleteAcct") open(`<h2 style="margin-top:4px">Delete your account?</h2><p class="muted">This permanently deletes your account, your sets, videos, comments, voice notes and drawings${S.me.role === "coach" ? ", and your team" : ""}. It can't be undone.</p><label for="delC">Type DELETE to confirm</label><input id="delC" autocapitalize="characters"><p class="err" id="delErr" aria-live="polite"></p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDeleteAcct">Delete forever</button></div>`);
+    else if (a === "deleteAcct") open(`<h2 style="margin-top:4px">Delete your account?</h2><p class="muted">This permanently deletes your account, your sets, videos, comments, voice notes and drawings${S.me.role === "coach" ? ", and your team" : ""}. It can't be undone.</p>${S.isHead && S.team ? (paying() ? `<div class="card small" style="margin-bottom:12px;border-color:var(--bad)"><b>You still have a paid plan.</b> Deleting your account here does not stop Gumroad charging you. Cancel the plan first.${cancelBtn()}<label class="kchk" style="margin-top:10px"><input type="checkbox" id="delPaid"> I've cancelled my plan on Gumroad</label></div>` : `<p class="small muted">Ever paid for a plan? Check your <a href="https://app.gumroad.com/library" target="_blank" rel="noopener" style="color:var(--ink)">Gumroad library</a> too. Deleting your account here does not cancel a Gumroad membership.</p>`) : ""}<label for="delC">Type DELETE to confirm</label><input id="delC" autocapitalize="characters"><p class="err" id="delErr" aria-live="polite"></p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDeleteAcct">Delete forever</button></div>`);
     else if (a === "confirmDeleteAcct") { if ($("delC").value.trim().toUpperCase() !== "DELETE") { $("delErr").textContent = "Type DELETE to confirm."; return; }
+      if ($("delPaid") && !$("delPaid").checked) { $("delErr").textContent = "Cancel your plan on Gumroad first, then tick the box."; return; }
       b.disabled = true; b.innerHTML = '<span class="spin"></span>';
       await deleteSetMedia(); await emptyFolder("media", S.me.id); await emptyFolder("clips", S.me.id);
       if (S.isHead && S.team) await emptyFolder("brand", S.team.id);
       const { error } = await sb.rpc("delete_my_account"); if (error) throw error;
+      try { const reg = await navigator.serviceWorker?.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (er) {}
+      try { Object.keys(localStorage).filter(k => k.startsWith("wl-") && k !== "wl-age").forEach(k => localStorage.removeItem(k)); } catch (er) {}
       close(); await sb.auth.signOut(); toast("Your account has been deleted"); }
     else if (a === "closeSheet") close();
     else if (a === "atab") { S.athTab = b.dataset.t; S.meetLift = null; rAthlete(); window.scrollTo(0, 0); }
