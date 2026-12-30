@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.3";
+const APP_VERSION = "1.99.4";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -52,7 +52,7 @@ const avatar = n => { const t = String(n || "?").trim().split(/\s+/).map(x => x[
 const bigLights = (w = 150, st = "good") => `<svg width="${w}" height="${w / 3}" viewBox="0 0 300 100" aria-hidden="true"><defs><radialGradient id="g1"><stop offset="0" stop-color="${st === "no" ? "#ef4444" : "#fff"}" stop-opacity=".55"/><stop offset="1" stop-color="${st === "no" ? "#ef4444" : "#fff"}" stop-opacity="0"/></radialGradient></defs><rect x="2" y="2" width="296" height="96" rx="48" fill="#0b0b0c" stroke="#2c2c31" stroke-width="3"/>${[60, 150, 240].map(x => `<circle cx="${x}" cy="50" r="46" fill="url(#g1)"/><circle cx="${x}" cy="50" r="28" fill="${st === "no" ? "#ef4444" : "#fff"}"/>`).join("")}</svg>`;
 function toast(t) { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 2600); }
 function open(html) { $("panel").innerHTML = html; $("sheet").hidden = false; }
-function close() { try { killVoice(); } catch (e) {} S.voice = null; S.draw = null; S.queue = null; S.viewer = null; $("sheet").hidden = true; $("panel").innerHTML = ""; clearInterval(S.poll); if (S.openSet) { S.openSet = null; S.dirty && render(); S.dirty = false; }
+function close() { leaveBox(); try { killVoice(); } catch (e) {} S.voice = null; S.draw = null; S.queue = null; S.viewer = null; $("sheet").hidden = true; $("panel").innerHTML = ""; clearInterval(S.poll); if (S.openSet) { S.openSet = null; S.dirty && render(); S.dirty = false; }
   if (S.mt && S.me?.role === "coach") { const m = S.mt.m; S.mt = null; if ($("cPlan")) coachMeetExtras(m).catch(() => {}); } }
 $("sheet").addEventListener("click", e => { if (e.target.id === "sheet") close(); });
 document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (!$("ask").hidden) $("ask").hidden = true; else if (!$("sheet").hidden) close(); });
@@ -584,7 +584,7 @@ function logSetForm(pre) {
     if (w == null || w < 0) { $("lErr").textContent = "Enter the weight in " + unit() + "."; return; }
     if (!(r > 0)) { $("lErr").textContent = "Enter how many reps."; return; }
     const scRaw = $("lS").value.trim(), setCount = scRaw === "" ? Math.max(1, vids.length) : parseInt(scRaw, 10);
-    if (!(setCount > 0 && setCount <= 99)) { $("lErr").textContent = "Enter how many sets (1–99), or leave it blank for one."; return; }
+    if (!(setCount > 0 && setCount <= 99)) { $("lErr").textContent = "Enter how many sets (1–99), or leave it blank."; return; }
     const btn = $("lBtn"); btn.disabled = true;
     try {
       const P = $("lProg"), setP = (t, f, h) => { if (!$("lPT")) return; $("lPT").textContent = t; $("lPP").textContent = Math.round(f * 100) + "%"; $("lPB").style.width = (f * 100).toFixed(1) + "%"; $("lPH").textContent = h || ""; };
@@ -1032,8 +1032,17 @@ const thisMeet = () => meetsOf(S.plan).find(x => x.date === S.meetDate) || { dat
 function drawMeet() {
   const box = $("mdBox"); if (!box) return; const { m } = S.mt;
   if (!S.meetDate) S.meetDate = m?.meet_date && daysTo(m.meet_date) >= -14 ? m.meet_date : meetsOf(S.plan).filter(x => daysTo(x.date) >= -14 && hasPlan(x))[0]?.date || today();
-  const mt = thisMeet(); box.innerHTML = S.meetLift ? meetLiftHTML(mt, S.meetLift) : meetHomeHTML(mt);
+  // Redrawing must not take away what someone is still typing: the box in use, and unsent replies.
+  const view = [S.mt.id, S.meetDate, S.meetLift || ""].join(), at = document.activeElement, kept = box.dataset.view !== view ? [] : [...box.querySelectorAll("input:not([type=checkbox]):not([type=date]),textarea")]
+    .filter(x => (x === at && !x.dataset.bad || x.matches("[data-draft]")) && x.value !== x.defaultValue).map(x => ({ q: boxSel(x), v: x.value, on: x === at, a: x.selectionStart, b: x.selectionEnd }));
+  const mt = thisMeet(); box.innerHTML = S.meetLift ? meetLiftHTML(mt, S.meetLift) : meetHomeHTML(mt); box.dataset.view = view;
+  for (const { q, v, on, a, b } of kept) { const x = q && box.querySelector(q); if (!x) continue; x.value = v; if (!on) continue; x.focus({ preventScroll: true }); try { x.setSelectionRange(a, b); } catch (e) {}
+    if (!x.matches("[data-draft]")) x.addEventListener("blur", () => { if (x.isConnected && x.value !== x.defaultValue) x.dispatchEvent(new Event("change", { bubbles: true })); }, { once: true }); }
 }
+const boxSel = x => x.id ? "#" + x.id : x.dataset.opt ? `[data-opt="${x.dataset.opt}"]` : x.dataset.wu ? `[data-wu="${CSS.escape(x.dataset.wu)}"][data-f="${x.dataset.f}"]` : x.form?.dataset.why ? `form[data-why="${x.form.dataset.why}"] input` : null;
+// On an iPhone, tapping a button leaves the text box in use, so its text would not be saved before the screen changes.
+function leaveBox(to) { const el = document.activeElement; if (el && el.matches("input,textarea") && $("mdBox")?.contains(el) && !(to && (el === to || el.form && el.form.contains(to)))) el.blur(); }
+document.addEventListener("click", e => leaveBox(e.target), true);
 const meetWho = () => S.me.role === "coach" ? S.mt.m.profiles || {} : S.me;
 function meetHomeHTML(mt) {
   const p = S.plan, coach = S.me.role === "coach", who = meetWho(), date = mt.date, d = daysTo(date), tot = meetTotal(mt), kit = kitOf(p), PR = [who.best_squat, who.best_bench, who.best_deadlift].map(v => v == null ? null : +v), past = meetsOf(p).filter(x => x.date !== date && hasPlan(x)).reverse();
@@ -1129,7 +1138,7 @@ document.addEventListener("click", async e => {
     else if (a === "recTog") { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on); await saveMeet(mt => { mt.rec[L][i][j] = on; }); }
     else if (a === "attPick") { await S.meetQ?.catch(() => {}); if (thisMeet().opt[L][i][j] == null) return toast("Type a weight for " + optName(i, j) + " first"); await pickAttempt(L, i, j); drawMeet(); }
     else if (a === "attRes") { await S.meetQ?.catch(() => {}); if (thisMeet().att[L][i] == null) return toast("Type the weight first"); const v = b.getAttribute("aria-pressed") === "true" ? null : b.dataset.v === "1";
-      await setResult(L, i, v); drawMeet(); if (v === false && !thisMeet().why[L][i] && !notesFor(L, i).length) askWhy(L, i); }
+      const at = S.mt.id; await setResult(L, i, v); if (S.mt?.id !== at || !$("mdBox")) return; drawMeet(); if (v === false && S.meetLift === L && !thisMeet().why[L][i] && !notesFor(L, i).length) askWhy(L, i); }
     else if (a === "wuAdd") { b.disabled = true; await saveMeet(mt => { if (mt.wu[L].length < 12) mt.wu[L].push(newRow(null, "")); }); drawMeet(); const w = document.querySelectorAll('#mdBox [data-f="w"]'); w[w.length - 1]?.focus(); }
     else if (a === "wuFill") { b.disabled = true; await saveMeet(mt => { const w = warmups(mt.opt[L][0][0]); if (!mt.wu[L].length) mt.wu[L] = w.map((x, k) => newRow(x, suggestedReps(k, w.length))); }); drawMeet(); }
     else if (a === "wuDel") { b.disabled = true; await saveMeet(mt => { mt.wu[L] = mt.wu[L].filter(r => r.id !== id); }); drawMeet(); }
@@ -1145,8 +1154,8 @@ document.addEventListener("change", async e => {
   try {
     if (t.matches("[data-kit]")) { const n = t.dataset.kit, on = t.checked; return await saveKit(k => { const x = k.find(y => y.n === n); if (x) x.on = on; return k; }); }
     if (t.id === "mdDate") { if (t.value) { S.meetDate = t.value; t.blur(); drawMeet(); } return; }
-    if (t.matches("[data-opt]")) { const [i, j] = t.dataset.opt.split(",").map(Number), v = read(); if (v === undefined) return drawMeet(); await saveOpt(L, i, j, v); }
-    else if (t.matches("[data-wu]")) { const id = t.dataset.wu, f = t.dataset.f, v = f === "w" ? read() : t.value.trim().slice(0, 40); if (v === undefined) return drawMeet(); await saveMeet(mt => { const r = mt.wu[L].find(x => x.id === id); if (r) r[f] = v; }); }
+    if (t.matches("[data-opt]")) { const [i, j] = t.dataset.opt.split(",").map(Number), v = read(); if (v === undefined) { t.dataset.bad = 1; return drawMeet(); } await saveOpt(L, i, j, v); }
+    else if (t.matches("[data-wu]")) { const id = t.dataset.wu, f = t.dataset.f, v = f === "w" ? read() : t.value.trim().slice(0, 40); if (v === undefined) { t.dataset.bad = 1; return drawMeet(); } await saveMeet(mt => { const r = mt.wu[L].find(x => x.id === id); if (r) r[f] = v; }); }
     else if (t.id === "mdNote") { const v = t.value.trim().slice(0, 1000); await saveMeet(mt => { mt.note[L] = v; }); }
     else if (t.id === "mdName") { const v = t.value.trim().slice(0, 80); await saveMeet(mt => { mt.name = v; }); }
     else if (t.id === "mdDiv") { const v = t.value.trim().slice(0, 40); await saveMeet(mt => { mt.div = v; }); }
@@ -1157,9 +1166,9 @@ document.addEventListener("change", async e => {
 document.addEventListener("submit", async e => {
   const f = e.target; if (!S.mt) return;
   if (f.id === "kitAdd") { e.preventDefault(); const n = $("kitNew").value.trim().slice(0, 40); if (!n) return; if (kitOf(S.plan).some(x => x.n.toLowerCase() === n.toLowerCase())) return toast("That's already on the list"); if (kitOf(S.plan).length >= 60) return toast("That's a full list");
-    f.querySelector("button").disabled = true; try { await saveKit(k => k.some(x => x.n === n) ? k : [...k, { n, on: false }]); drawMeet(); $("kitNew")?.focus(); } catch (er) { fail(er); f.querySelector("button").disabled = false; } }
+    f.querySelector("button").disabled = true; try { await saveKit(k => k.some(x => x.n === n) ? k : [...k, { n, on: false }]); $("kitNew").value = ""; drawMeet(); $("kitNew")?.focus(); } catch (er) { fail(er); f.querySelector("button").disabled = false; } }
   else if (f.dataset.why) { e.preventDefault(); const [L, i] = f.dataset.why.split(","), t = f.querySelector("input").value.trim(), btn = f.querySelector("button"); if (!t) return;
-    btn.disabled = true; try { await saveWhy(L, +i, t, null); drawMeet(); } catch (er) { fail(er); btn.disabled = false; } }
+    btn.disabled = true; try { await saveWhy(L, +i, t, null); const x = document.querySelector(`#mdBox form[data-why="${L},${i}"] input`); if (x) x.value = ""; drawMeet(); } catch (er) { fail(er); btn.disabled = false; } }
 });
 async function loadBW(athleteId) { const { data } = await sb.from("bodyweights").select("on_date, kg").eq("athlete_id", athleteId).order("on_date").limit(120); return data || []; }
 function bwChart(rows, limit) {
