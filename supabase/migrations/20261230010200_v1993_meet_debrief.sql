@@ -8,7 +8,7 @@ create table if not exists public.meet_notes(
   meet_date date not null,
   lift text not null check (lift in ('Squat', 'Bench', 'Deadlift')),
   attempt smallint not null check (attempt between 0 and 2),
-  body text not null check (char_length(btrim(body)) between 1 and 1000),
+  body text not null check (char_length(btrim(body)) > 0 and char_length(body) <= 1000),
   created_at timestamptz not null default now());
 create index if not exists meet_notes_athlete on public.meet_notes(athlete_id, created_at);
 create index if not exists meet_notes_author on public.meet_notes(author_id);

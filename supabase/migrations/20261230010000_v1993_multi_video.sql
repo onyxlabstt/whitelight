@@ -38,7 +38,7 @@ drop trigger if exists sets_validate_clips on public.sets;
 create trigger sets_validate_clips before insert or update on public.sets
   for each row execute function private.check_set_clips();
 
--- Only the lifter may change their videos and captions. Otherwise identical to v1.99.2.
+-- Only the lifter may change their videos and captions. A coach can't clear them either.
 create or replace function private.guard_set_update() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -52,7 +52,7 @@ begin
     new.lift := old.lift; new.weight_kg := old.weight_kg; new.reps := old.reps; new.set_count := old.set_count;
     new.rpe := old.rpe; new.notes := old.notes; new.performed_on := old.performed_on; new.plan_ref := old.plan_ref;
     new.clips := old.clips;
-    if new.video_path is not null then new.video_path := old.video_path; end if;
+    new.video_path := old.video_path; -- also when a coach sends null, or the whole list would be cleared
   end if;
   return new;
 end $$;
