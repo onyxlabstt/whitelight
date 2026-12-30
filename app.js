@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.1";
+const APP_VERSION = "1.99.2";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -424,7 +424,7 @@ const r25 = v => Math.round(v / 2.5) * 2.5;
 const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
 const weekStart = d => { const x = parseD(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return ymd(x); };
 async function loadHistory(q) {
-  let r = sb.from("sets").select("athlete_id, lift, weight_kg, reps, rpe, performed_on, verdict, plan_ref").order("performed_on").limit(3000);
+  let r = sb.from("sets").select("athlete_id, lift, weight_kg, reps, set_count, rpe, performed_on, verdict, plan_ref").order("performed_on").limit(3000);
   if (q.athlete) r = r.eq("athlete_id", q.athlete); if (q.since) r = r.gte("performed_on", q.since);
   const { data, error } = await r; if (error) throw error; return data || [];
 }
@@ -446,13 +446,14 @@ function teamTrend(sets) { // est. total now vs the 4 weeks before
   const tot = now.every(Boolean) ? now.reduce((a, b) => a + b, 0) : null, ptot = prev.every(Boolean) ? prev.reduce((a, b) => a + b, 0) : null;
   return { st, tot, diff: tot && ptot ? tot - ptot : null };
 }
+const setsIn = s => +s.set_count || 1; // one logged entry can cover several sets
 function weekStats(sets) {
   const ws = weekStart(today()), wk = sets.filter(s => String(s.performed_on).slice(0, 10) >= ws);
-  const rp = wk.filter(s => s.rpe != null), vol = wk.reduce((a, s) => a + (+s.weight_kg || 0) * (+s.reps || 0), 0);
+  const rp = wk.filter(s => s.rpe != null), vol = wk.reduce((a, s) => a + (+s.weight_kg || 0) * (+s.reps || 0) * setsIn(s), 0);
   const weeks = new Set(sets.map(s => weekStart(String(s.performed_on).slice(0, 10)))); let streak = 0;
   const c = parseD(ws); if (!weeks.has(ymd(c))) c.setDate(c.getDate() - 7);
   while (weeks.has(ymd(c))) { streak++; c.setDate(c.getDate() - 7); }
-  return { n: wk.length, vol, rpe: rp.length ? rp.reduce((a, s) => a + +s.rpe, 0) / rp.length : null, good: wk.filter(s => s.verdict === "good").length, streak };
+  return { n: wk.reduce((a, s) => a + setsIn(s), 0), vol, rpe: rp.length ? rp.reduce((a, s) => a + +s.rpe * setsIn(s), 0) / rp.reduce((a, s) => a + setsIn(s), 0) : null, good: wk.filter(s => s.verdict === "good").length, streak };
 }
 function chartSVG(days, meets = {}) {
   const pts = Object.entries(days).sort((a, b) => a[0].localeCompare(b[0]));
