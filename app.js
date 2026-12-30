@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.2";
+const APP_VERSION = "1.99.3";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -52,9 +52,11 @@ const avatar = n => { const t = String(n || "?").trim().split(/\s+/).map(x => x[
 const bigLights = (w = 150, st = "good") => `<svg width="${w}" height="${w / 3}" viewBox="0 0 300 100" aria-hidden="true"><defs><radialGradient id="g1"><stop offset="0" stop-color="${st === "no" ? "#ef4444" : "#fff"}" stop-opacity=".55"/><stop offset="1" stop-color="${st === "no" ? "#ef4444" : "#fff"}" stop-opacity="0"/></radialGradient></defs><rect x="2" y="2" width="296" height="96" rx="48" fill="#0b0b0c" stroke="#2c2c31" stroke-width="3"/>${[60, 150, 240].map(x => `<circle cx="${x}" cy="50" r="46" fill="url(#g1)"/><circle cx="${x}" cy="50" r="28" fill="${st === "no" ? "#ef4444" : "#fff"}"/>`).join("")}</svg>`;
 function toast(t) { const e = $("toast"); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, 2600); }
 function open(html) { $("panel").innerHTML = html; $("sheet").hidden = false; }
-function close() { try { killVoice(); } catch (e) {} S.voice = null; S.draw = null; S.queue = null; $("sheet").hidden = true; $("panel").innerHTML = ""; clearInterval(S.poll); if (S.openSet) { S.openSet = null; S.dirty && render(); S.dirty = false; } }
+function close() { try { killVoice(); } catch (e) {} S.voice = null; S.draw = null; S.queue = null; S.viewer = null; $("sheet").hidden = true; $("panel").innerHTML = ""; clearInterval(S.poll); if (S.openSet) { S.openSet = null; S.dirty && render(); S.dirty = false; }
+  if (S.mt && S.me?.role === "coach") { const m = S.mt.m; S.mt = null; if ($("cPlan")) coachMeetExtras(m).catch(() => {}); } }
 $("sheet").addEventListener("click", e => { if (e.target.id === "sheet") close(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("sheet").hidden) close(); });
+document.addEventListener("keydown", e => { if (e.key !== "Escape") return; if (!$("ask").hidden) $("ask").hidden = true; else if (!$("sheet").hidden) close(); });
+$("ask").addEventListener("click", e => { if (e.target.id === "ask") $("ask").hidden = true; });
 const lights = st => `<span class="lights ${st === true || st === "good" ? "on" : st === "no" ? "red" : ""}" aria-hidden="true"><i></i><i></i><i></i></span>`;
 function fail(e) { console.error(e); toast(e?.message || "Something went wrong. Check your connection."); }
 
@@ -64,6 +66,10 @@ const pendingJoin = () => { try { return localStorage.getItem("wl-join") || ""; 
 const clearJoin = () => { try { localStorage.removeItem("wl-join"); } catch (e) {} };
 
 // ---------- AUTH ----------
+// a password box with a button to show what was typed (hidden again every time the screen opens)
+const pwField = (id, attrs) => `<div class="pw"><input id="${id}" type="password" ${attrs}><button type="button" data-act="eye" data-for="${id}" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button></div>`;
+const cleanCode = c => String(c || "").replace(/[\s-]+/g, "").toUpperCase();
+const codeHTML = c => `<div class="code">${(String(c || "").match(/.{1,4}/g) || []).map(x => `<span>${esc(x)}</span>`).join("")}</div>`;
 // Bot protection (v1.98): Cloudflare Turnstile, only when a site key is set
 function mountCaptcha() {
   const go = () => { const el = $("cfBox"); if (!el || !window.turnstile) return; el.innerHTML = ""; S.cf = window.turnstile.render(el, { sitekey: TURNSTILE_SITE, theme: "dark", callback: t => { S.cfTok = t; }, "expired-callback": () => { S.cfTok = null; } }); };
@@ -87,7 +93,7 @@ function rAuth(mode = "in", msg = "") {
     ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" autocomplete="name" required>
     <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>` : ""}
     <label for="aEmail">Email</label><input id="aEmail" type="email" autocomplete="email" required>
-    <label for="aPass">Password</label><input id="aPass" type="password" autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12)}" required>${mode === "up" ? `<p class="small dim" id="pwHint" style="margin:4px 0 0">At least ${S.signupRole === "coach" ? 8 : 12} characters.</p>` : ""}
+    <label for="aPass">Password</label>${pwField("aPass", `autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12)}" required`)}${mode === "up" ? `<p class="small dim" id="pwHint" style="margin:4px 0 0">At least ${S.signupRole === "coach" ? 8 : 12} characters.</p>` : ""}
     ${TURNSTILE_SITE ? `<div id="cfBox" style="margin-top:12px;min-height:65px"></div>` : ""}
     <p class="err" id="aErr" aria-live="polite">${esc(msg)}</p>
     <button class="btn full" id="aBtn">${mode === "in" ? "Sign in" : "Create account"}</button>
@@ -281,7 +287,7 @@ const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
 
 async function boot(session) {
   S.session = session;
-  if (!session) { S.me = null; rAuth("in"); return; }
+  if (!session) { S.me = null; S.mt = null; S.athTab = "home"; S.pcKg = null; S.mx = null; S.rev = null; $("ask").hidden = true; rAuth("in"); return; }
   try {
     const uid = session.user.id;
     let { data: me, error } = await sb.from("profiles").select("*").eq("id", uid).single(); if (error) throw error;
@@ -352,7 +358,7 @@ function setCard(s, opts = {}) {
   return `<article class="card set tap" data-set="${s.id}" data-open="${s.id}" data-v="${s.verdict || "pending"}" data-lift="${esc(s.lift)}" role="button" tabindex="0" aria-label="Open ${esc(s.lift)} set">
     <div class="row sp" style="align-items:flex-start"><div>
       ${opts.showName ? `<div class="small muted" style="font-weight:600">${esc(s.profiles?.full_name || "")}</div>` : ""}
-      <div class="lift">${liftBadge(s.lift)}${esc(s.lift)}</div><div class="small dim">${fmtD(s.performed_on)}${s.video_path ? " · 🎥 Video" : s.video_deleted ? " · Clip cleared" : ""}${s.starred ? " · ★" : ""}</div></div>
+      <div class="lift">${liftBadge(s.lift)}${esc(s.lift)}</div><div class="small dim">${fmtD(s.performed_on)}${clipLabel(s)}${s.starred ? " · ★" : ""}</div></div>
       <div style="text-align:right"><div class="num">${kg(s.weight_kg)} × ${s.reps}${s.set_count > 1 ? ` <span class="small muted">× ${s.set_count} sets</span>` : ""}</div><div class="small muted">${lb(s.weight_kg)}${s.rpe != null ? ` · RPE ${+s.rpe}` : ""}</div></div></div>
     ${s.is_pr ? `<div class="pill" style="margin-top:10px;color:#fff;background:#2a2a30">New PR · ${esc(s.lift)} ${kg(s.weight_kg)}</div>` : ""}
     <div class="row sp wrapr" style="margin-top:12px">${verdictPill(s.verdict)}
@@ -362,10 +368,10 @@ function setCard(s, opts = {}) {
 }
 function bubbles(cm) {
   if (!cm.length) return `<p class="dim small" style="text-align:center;margin:8px 0 4px">${S.me.role === "coach" ? "No feedback yet. Tell them what you saw." : "No feedback yet. Your coach's notes will show here."}</p>`;
-  return cm.map(c => { const mine = c.author_id === S.me.id; return `<div class="bub${mine ? " me" : ""}"><div class="who">${esc(nameOf(c.author_id))} · ${ago(c.created_at)}</div>${c.video_t != null ? `<button class="tchip" data-act="seek" data-t="${+c.video_t}">▶ ${fmtT(c.video_t)}</button>` : ""}${c.audio_path ? `<div class="aud" data-aud="${esc(c.audio_path)}"><span class="spin"></span> Voice note</div>` : ""}${c.image_path ? `<div class="mimg" data-img="${esc(c.image_path)}"><span class="spin"></span></div>` : ""}${c.body ? `<p>${esc(c.body)}</p>` : ""}</div>`; }).join("");
+  return cm.map(c => { const mine = c.author_id === S.me.id; return `<div class="bub${mine ? " me" : ""}"><div class="who">${esc(nameOf(c.author_id))} · ${ago(c.created_at)}</div>${c.video_t != null ? `<button class="tchip" data-act="seek" data-t="${+c.video_t}" data-i="${+c.clip_i || 0}">▶ ${S.viewer?.clips.length > 1 ? `Set ${(+c.clip_i || 0) + 1} · ` : ""}${fmtT(c.video_t)}</button>` : ""}${c.audio_path ? `<div class="aud" data-aud="${esc(c.audio_path)}"><span class="spin"></span> Voice note</div>` : ""}${c.image_path ? `<div class="mimg" data-img="${esc(c.image_path)}"><span class="spin"></span></div>` : ""}${c.body ? `<p>${esc(c.body)}</p>` : ""}</div>`; }).join("");
 }
 async function loadSet(id) {
-  const { data, error } = await sb.from("sets").select("*, profiles!sets_athlete_id_fkey(full_name), comments(id, body, author_id, created_at, audio_path, image_path, video_t)").eq("id", id).single(); if (error) throw error;
+  const { data, error } = await sb.from("sets").select("*, profiles!sets_athlete_id_fkey(full_name), comments(id, body, author_id, created_at, audio_path, image_path, video_t, clip_i)").eq("id", id).single(); if (error) throw error;
   data.comments = (data.comments || []).sort((a, b) => a.created_at.localeCompare(b.created_at));
   S.names = S.names || {}; const unknown = [...new Set(data.comments.map(c => c.author_id))].filter(x => x !== S.me.id && !S.names[x]);
   if (unknown.length) { const { data: ps } = await sb.from("profiles").select("id, full_name").in("id", unknown); for (const p of ps || []) S.names[p.id] = p.full_name; }
@@ -377,6 +383,7 @@ async function openSet(id) {
   if (S.openSet !== id || $("sheet").hidden) return;
   const coach = S.me.role === "coach", done = !!s.verdict;
   S.pinT = null; endDraw(); killVoice(); S.voice = null; markRead(s.id);
+  S.viewer = clipsOf(s).length ? { id: s.id, clips: clipsOf(s), i: 0 } : null;
   const q = S.queue && coach ? `<div class="qbar"><span class="small muted">Review ${S.queueTotal - S.queue.length + 1} of ${S.queueTotal}</span><span class="row" style="gap:12px">${S.queue.length > 1 ? `<button class="link small" data-act="skipQ" data-id="${s.id}">Skip ›</button>` : ""}<button class="link small" data-act="closeSheet">Exit</button></span></div>` : "";
   open(`<div class="detail" data-set="${s.id}" data-lift="${esc(s.lift)}">${q}
     <div class="row sp" style="align-items:flex-start"><div>
@@ -385,12 +392,12 @@ async function openSet(id) {
       <div style="text-align:right"><div class="num">${kg(s.weight_kg)} × ${s.reps}${s.set_count > 1 ? ` <span class="small muted">× ${s.set_count} sets</span>` : ""}</div><div class="small muted">${lb(s.weight_kg)}${s.rpe != null ? ` · RPE ${+s.rpe}` : ""}</div></div></div>
     ${s.is_pr ? `<div class="pill" style="margin-top:10px;color:#fff;background:#2a2a30">New PR · ${esc(s.lift)} ${kg(s.weight_kg)}</div>` : ""}
     ${s.notes ? `<div class="note"><b>${coach ? "Lifter's note" : "Your note"}</b><p>${esc(s.notes)}</p></div>` : ""}
-    ${s.video_path ? `<div class="vid" id="v-${s.id}"><div class="vbtn" style="display:grid;place-items:center"><span><span class="spin"></span> Loading video…</span></div></div>` : ""}
+    ${viewerHTML(s)}
     ${videoTools(s)}
     <div class="row sp wrapr" style="margin-top:12px">${verdictPill(s.verdict)}
       ${coach ? (done ? `<button class="link small" data-act="verdict" data-v="" data-id="${s.id}">Change call</button>` : `<span class="row" style="gap:8px"><button class="btn nolift" data-act="verdict" data-v="no" data-id="${s.id}">${lights("no")} No lift</button><button class="btn" style="min-height:44px" data-act="verdict" data-v="good" data-id="${s.id}">${lights("good")} Good lift</button></span>`) : (!done ? `<button class="link small" data-act="delset" data-id="${s.id}">Delete</button>` : "")}</div>
     ${s.verdict === "good" ? `<button class="btn ${s.is_pr ? "" : "ghost "}full" style="margin-top:12px" data-act="sharePR" data-id="${s.id}">${s.is_pr ? "📸 Share your PR card" : "📸 Share card"}</button>` : ""}
-    ${coach && s.video_path ? `<div class="row" style="margin-top:10px"><button class="tb" data-act="star" data-id="${s.id}" data-on="${s.starred ? 1 : 0}" aria-pressed="${!!s.starred}">${s.starred ? "★ Starred" : "☆ Star"}</button><span class="small dim">Starred clips are kept. Others clear 30 days after the call.</span></div>` : ""}
+    ${coach && s.video_path ? `<div class="row" style="margin-top:10px"><button class="tb" style="flex:none" data-act="star" data-id="${s.id}" data-on="${s.starred ? 1 : 0}" aria-pressed="${!!s.starred}">${s.starred ? "★ Starred" : "☆ Star"}</button><span class="small dim">Starred videos are kept. Others clear 30 days after the call.</span></div>` : ""}
     <h3 class="thhead">Feedback</h3>
     <div class="thread" id="thread">${bubbles(s.comments)}</div>
     <div class="pin" id="pinChip" hidden></div>
@@ -398,14 +405,13 @@ async function openSet(id) {
     <form class="cform" data-cform="${s.id}"><button type="button" class="mic" data-act="vrec" aria-label="Record a voice note">🎤</button><textarea rows="1" placeholder="${coach ? "Feedback for this set…" : "Reply to your coach…"}" aria-label="Write a message" maxlength="2000"></textarea><button class="btn" type="submit">Send</button></form>
   </div>`);
   S.threadN = s.comments.length;
-  if (s.video_path) { const { data, error } = await sb.storage.from("clips").createSignedUrl(s.video_path, 3600); const v = $("v-" + s.id);
-    if (v) v.innerHTML = error ? `<p class="err" style="padding:12px">Couldn't load the video.</p>` : `<video src="${esc(data.signedUrl)}" crossorigin="anonymous" controls playsinline preload="metadata" ${S.queue ? "autoplay muted" : ""}></video>`; }
+  if (S.viewer) await showClip(0);
   hydrateMedia($("thread"));
   clearInterval(S.poll); S.poll = setInterval(refreshThread, 8000);
 }
 async function refreshThread() {
   const id = S.openSet, t = $("thread"); if (!id || !t || $("sheet").hidden) { clearInterval(S.poll); return; }
-  const { data } = await sb.from("comments").select("id, body, author_id, created_at, audio_path, image_path, video_t").eq("set_id", id).order("created_at");
+  const { data } = await sb.from("comments").select("id, body, author_id, created_at, audio_path, image_path, video_t, clip_i").eq("set_id", id).order("created_at");
   if (data && data.length !== S.threadN && $("thread")) { S.threadN = data.length; $("thread").innerHTML = bubbles(data); hydrateMedia($("thread")); markRead(id); }
 }
 
@@ -501,13 +507,16 @@ async function renderProgress(athleteId, who) {
 
 // ---------- ATHLETE ----------
 async function rAthlete() {
-  const m = S.membership, me = S.me; $("tabs").hidden = true;
-  $("fab").hidden = !m;
+  const m = S.membership, me = S.me, t = S.athTab = S.athTab || "home";
+  drawTabs([["home", "Home"], ["plates", "Plate Math"], ["meet", "Meet Prep"]], t, "atab"); $("fab").hidden = !m || t !== "home";
+  if (t === "plates") { $("main").innerHTML = `<div id="cv"></div>`; return rPlates(); }
+  if (t === "meet") { $("main").innerHTML = `<h1 style="margin:4px 0 10px">Meet Prep</h1><div id="mdBox"><p class="muted" style="text-align:center;padding:30px 0"><span class="spin"></span></p></div><div id="bw" style="margin-top:14px"></div>`;
+    loadBW(me.id).then(bw => { if ($("bw")) $("bw").innerHTML = bwCardHTML(bw, me.weight_class, true); }).catch(() => {}); return meetDay(); }
   const total = [me.best_squat, me.best_bench, me.best_deadlift].every(v => v != null) ? (+me.best_squat + +me.best_bench + +me.best_deadlift) : null;
   const meet = m?.meet_date ? daysTo(m.meet_date) : null;
   $("main").innerHTML = !m ? `
     <h1>Join your coach</h1><p class="muted">Ask your coach for the team code, or open the invite link they sent you.</p>
-    <form class="card" id="joinForm"><label for="jCode">Team code</label><input id="jCode" autocapitalize="characters" placeholder="e.g. A1B2C3" required><p class="err" id="jErr" aria-live="polite"></p><button class="btn full">Join team</button></form>` : `
+    <form class="card" id="joinForm"><label for="jCode">Team code</label><input id="jCode" autocapitalize="characters" placeholder="e.g. A1B2 C3D4 E5F6" autocomplete="off" required><p class="err" id="jErr" aria-live="polite"></p><button class="btn full">Join team</button></form>` : `
     <div class="hero" ${m.teams?.brand_color ? `style="--brand:${esc(m.teams.brand_color)}"` : ""}><div class="deco">${m.teams?.logo_path ? `<img class="tlogo" src="${esc(brandURL(m.teams.logo_path))}" alt="">` : bigLights(96, "good")}</div>
       <div class="small muted" style="font-weight:600;max-width:65%">${esc(m.teams?.name || "Your team")} · Coached by ${esc(S.coachName)}</div>
       ${meet != null && meet >= 0 ? `<div class="big" style="margin-top:8px">${meet} <span style="font-size:20px;font-weight:700">days</span></div><div class="muted">to ${esc(m.meet_name || "your meet")} · ${fmtD(m.meet_date)}</div><div class="bar" role="img" aria-label="Meet prep progress"><i style="width:${Math.max(4, Math.min(100, 100 - meet / 112 * 100))}%"></i></div>` : `<div style="font-size:22px;font-weight:800;margin-top:8px">Get the white lights.</div><div class="muted">Log your top sets so your coach can review them.</div>`}
@@ -523,12 +532,9 @@ async function rAthlete() {
     <div id="annBox"></div>
     <div id="today"></div>
     <h2>Progress</h2><div id="prog"><p class="muted"><span class="spin"></span></p></div>
-    <h2>Meet prep</h2>
-    <button class="card mcard" style="width:100%" data-act="meetDay"><b>Meet day mode</b><span class="small muted" id="meetSt">Log your attempts, warm-ups and kit. Made lifts go into your progress.</span></button>
-    <div id="bw" style="margin-top:10px"></div>
     <h2>Team leaderboard</h2><div id="board"><p class="muted"><span class="spin"></span></p></div>
     <h2>My sets</h2><div class="list" id="feed"><p class="muted"><span class="spin"></span></p></div>`;
-  if (!m) { $("joinForm").onsubmit = async e => { e.preventDefault(); const code = $("jCode").value.trim(); if (!code) { $("jErr").textContent = "Enter the code from your coach."; return; } const { data: jd, error } = await sb.rpc("join_team", { code }); if (error) { $("jErr").textContent = error.message; return; } if (!jd) { $("jErr").textContent = "That code doesn't match a team. Check it with your coach."; return; } toast("You're on the team"); boot(S.session); }; return; }
+  if (!m) { $("joinForm").onsubmit = async e => { e.preventDefault(); const code = cleanCode($("jCode").value); if (!code) { $("jErr").textContent = "Enter the code from your coach."; return; } const { data: jd, error } = await sb.rpc("join_team", { code }); if (error) { $("jErr").textContent = error.message; return; } if (!jd) { $("jErr").textContent = "That code doesn't match a team. Check it with your coach."; return; } toast("You're on the team"); boot(S.session); }; return; }
   renderProgress(me.id, "athlete");
   athleteExtras(m).catch(e => console.error(e));
   try { const sets = await fetchSets({ athlete: me.id }); $("feed").innerHTML = sets.length ? sets.map(s => setCard(s)).join("") : `<div class="empty">No sets yet. Tap <b>+ Log a set</b> after your next top set.</div>`; } catch (e) { fail(e); }
@@ -536,59 +542,72 @@ async function rAthlete() {
 
 function logSetForm(pre) {
   pre = pre && pre.planRef ? pre : {};
-  let lift = pre.lift ? (LIFTS.includes(mainLift(pre.lift)) ? mainLift(pre.lift) : "Other") : "Squat", rpe = pre.rpe || 8, file = null;
+  let lift = pre.lift ? (LIFTS.includes(mainLift(pre.lift)) ? mainLift(pre.lift) : "Other") : "Squat", rpe = pre.rpe || 8, vids = [];
   open(`<h2 style="margin-top:4px">${pre.planRef ? "Log planned set" : "Log a set"}</h2><form id="lf" novalidate>
     <label>Lift</label><div class="chips" id="lLift">${[...LIFTS, "Other"].map(l => `<button type="button" class="chip" data-l="${l}" aria-pressed="${l === lift}">${l}</button>`).join("")}</div>
     <input id="lOther" placeholder="Exercise name, e.g. Pause squat" ${lift === "Other" ? `value="${esc(pre.lift)}"` : "hidden"} style="margin-top:8px" aria-label="Exercise name">
     <div class="grid2"><div><label for="lW">Weight (${unit()})</label><input id="lW" inputmode="decimal" placeholder="${unit() === "lb" ? "440" : "200"}" value="${pre.w ? fromKg(pre.w) : ""}"><div class="small dim" id="lConv" style="margin-top:4px;min-height:18px"></div></div><div><label for="lR">Reps</label><input id="lR" inputmode="numeric" placeholder="3" value="${pre.reps || ""}"></div></div>
     <div id="lPlate"></div>
     <label>RPE</label><div class="chips" id="lRpe">${RPES.map(r => `<button type="button" class="chip" data-r="${r}" aria-pressed="${r === rpe}">${r}</button>`).join("")}</div>
-    <label for="lVid">Video</label><input id="lVid" type="file" accept="video/*" hidden>
-    <button type="button" class="vbtn" id="lVidBtn" style="margin-top:0">${pre.video ? "Add video · your coach asked for one" : "Add video of the set"}</button>
-    <p class="small dim" style="margin:6px 0 0">Up to 60 seconds. Big clips are shrunk to 720p before upload.</p>
+    <label id="lVidL">Videos</label><input id="lVid" type="file" accept="video/*" multiple hidden>
+    <div id="lVids"></div>
+    <button type="button" class="vbtn" id="lVidBtn" style="margin-top:0"></button>
+    <p class="small dim" style="margin:6px 0 0">Up to ${MAX_CLIPS} videos, 60 seconds each. Big ones are shrunk to 720p before upload.</p>
     <label for="lN">Notes (optional)</label><textarea id="lN" placeholder="How did it feel? Anything for your coach?"></textarea>
-    <div class="grid2"><div><label for="lD">Date</label><input id="lD" type="date" value="${today()}"></div><div><label for="lS">Sets done</label><input id="lS" inputmode="numeric" placeholder="1" value="${pre.sets || ""}"><div class="small dim" style="margin-top:4px">How many sets at this weight.</div></div></div>
+    <div class="grid2"><div><label for="lD">Date</label><input id="lD" type="date" value="${today()}"></div><div><label for="lS">Sets done</label><input id="lS" inputmode="numeric" placeholder="1" value="${pre.sets || ""}" aria-describedby="lSh"><div class="small dim" style="margin-top:4px">How many sets at this weight.</div></div></div>
     <div class="prog" id="lProg" hidden><div class="row sp small"><span id="lPT">Preparing…</span><span id="lPP"></span></div><div class="bar"><i id="lPB" style="width:0%"></i></div><div class="small dim" id="lPH" style="margin-top:4px"></div></div>
     <p class="err" id="lErr" aria-live="polite"></p>
     <button class="btn full" id="lBtn">Save set</button></form>`);
   $("lLift").onclick = e => { const b = e.target.closest("[data-l]"); if (!b) return; lift = b.dataset.l; $("lLift").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); $("lOther").hidden = lift !== "Other"; };
   $("lRpe").onclick = e => { const b = e.target.closest("[data-r]"); if (!b) return; rpe = +b.dataset.r; $("lRpe").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); };
   $("lVidBtn").onclick = () => $("lVid").click();
+  const drawVids = () => {
+    $("lVids").innerHTML = vids.map((v, i) => `<div class="lvid"><div class="lth"><video src="${v.url}#t=0.1" muted playsinline preload="metadata" tabindex="-1" aria-hidden="true"></video>${v.d ? `<span>${fmtT(v.d)}</span>` : ""}</div><div style="flex:1"><div class="row sp"><b class="small">Set ${i + 1}</b><button type="button" class="link small" style="min-height:32px;padding:0 6px" data-rm="${i}" aria-label="Remove the video of set ${i + 1}">✕</button></div><input data-cap="${i}" maxlength="100" value="${esc(v.caption)}" placeholder="Add a caption…" aria-label="Caption for set ${i + 1}"></div></div>`).join("");
+    $("lVidBtn").textContent = vids.length ? "+ Add another video" : pre.video ? "Add video · your coach asked for one" : "Add video of the set"; $("lVidBtn").hidden = vids.length >= MAX_CLIPS; $("lS").placeholder = Math.max(1, vids.length); };
+  $("lVids").oninput = e => { const i = e.target.dataset.cap; if (i != null) vids[i].caption = e.target.value; };
+  $("lVids").onclick = e => { const b = e.target.closest("[data-rm]"); if (!b) return; const [v] = vids.splice(+b.dataset.rm, 1); URL.revokeObjectURL(v.url); if (v.path) sb.storage.from("clips").remove([v.path]).then(() => {}, () => {}); drawVids(); };
+  drawVids();
   $("lW").oninput = () => { const v = num($("lW").value); $("lConv").textContent = v == null ? "" : unit() === "lb" ? "= " + kg(toKg(v)) : "= " + lb(v); }; S.pcOpen = false; updateLogPlates(); $("lW").oninput();
-  $("lVid").onchange = async e => { file = e.target.files[0] || null; $("lErr").textContent = ""; if (!file) { $("lVidBtn").textContent = "Add video of the set"; return; }
-    const m = await vidMeta(file);
-    if (m && isFinite(m.d) && m.d > MAX_SECS + 0.5) { $("lErr").textContent = `That clip is ${Math.round(m.d)} seconds. Trim it to ${MAX_SECS} seconds or less in your Photos app, then add it again.`; file = null; e.target.value = ""; $("lVidBtn").textContent = "Add video of the set"; return; }
-    if (file.size > 300 * 1048576) { $("lErr").textContent = "That video is over 300 MB. Trim it a bit and try again."; file = null; e.target.value = ""; return; }
-    $("lVidBtn").textContent = "✓ Video added · " + (m && isFinite(m.d) ? Math.round(m.d) + "s · " : "") + mb(file.size); };
+  $("lVid").onchange = async e => {
+    const add = [...e.target.files]; e.target.value = ""; let msg = "", btn = $("lBtn"); $("lErr").textContent = ""; btn.disabled = true;
+    for (const file of add) {
+      if (vids.length >= MAX_CLIPS) { msg = `You can add up to ${MAX_CLIPS} videos.`; break; }
+      const m = await vidMeta(file); if (!$("lVids")) return;
+      if (m && isFinite(m.d) && m.d > MAX_SECS + 0.5) { msg = `One video is ${Math.round(m.d)} seconds. Trim it to ${MAX_SECS} seconds or less in your Photos app, then add it again.`; continue; }
+      if (file.size > 300 * 1048576) { msg = "One video is over 300 MB. Trim it a bit and try again."; continue; }
+      vids.push({ file, d: m && isFinite(m.d) ? m.d : 0, url: URL.createObjectURL(file), caption: "", path: null }); drawVids();
+    }
+    btn.disabled = false; $("lErr").textContent = msg; };
   $("lf").onsubmit = async e => {
     e.preventDefault(); const w = num($("lW").value), r = parseInt($("lR").value, 10), name = lift === "Other" ? $("lOther").value.trim() : lift;
     if (!name) { $("lErr").textContent = "Enter the exercise name."; return; }
     if (w == null || w < 0) { $("lErr").textContent = "Enter the weight in " + unit() + "."; return; }
     if (!(r > 0)) { $("lErr").textContent = "Enter how many reps."; return; }
-    const scRaw = $("lS").value.trim(), setCount = scRaw === "" ? 1 : parseInt(scRaw, 10);
+    const scRaw = $("lS").value.trim(), setCount = scRaw === "" ? Math.max(1, vids.length) : parseInt(scRaw, 10);
     if (!(setCount > 0 && setCount <= 99)) { $("lErr").textContent = "Enter how many sets (1–99), or leave it blank for one."; return; }
     const btn = $("lBtn"); btn.disabled = true;
     try {
-      let video_path = null;
-      if (file) {
-        const P = $("lProg"), setP = (t, f, h) => { $("lPT").textContent = t; $("lPP").textContent = Math.round(f * 100) + "%"; $("lPB").style.width = (f * 100).toFixed(1) + "%"; $("lPH").textContent = h || ""; };
-        P.hidden = false; P.scrollIntoView({ block: "center", behavior: "smooth" }); btn.innerHTML = '<span class="spin"></span> Working…';
-        setP("Shrinking video…", 0, "Keep WhiteLight open until it's done.");
-        const out = await shrinkVideo(file, f => setP("Shrinking video…", f, "Keep WhiteLight open until it's done."));
-        if (out.size > 50 * 1048576) throw new Error("This video is still over 50 MB after shrinking. Trim it shorter and try again.");
-        const ext = out === file ? ((file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4") : out.name.split(".").pop();
-        video_path = `${S.me.id}/${crypto.randomUUID()}.${ext}`;
-        const typed = out.type ? out : new Blob([out], { type: "video/mp4" });
-        setP("Uploading…", 0, "0 of " + mb(typed.size));
-        await uploadClip(video_path, typed, f => setP("Uploading…", f, mb(typed.size * f) + " of " + mb(typed.size) + (out !== file ? " · shrunk from " + mb(file.size) : "")));
-        setP("Uploaded", 1, "");
+      const P = $("lProg"), setP = (t, f, h) => { if (!$("lPT")) return; $("lPT").textContent = t; $("lPP").textContent = Math.round(f * 100) + "%"; $("lPB").style.width = (f * 100).toFixed(1) + "%"; $("lPH").textContent = h || ""; };
+      const list = vids.slice(); if (list.length) { P.hidden = false; P.scrollIntoView({ block: "center", behavior: "smooth" }); btn.innerHTML = '<span class="spin"></span> Working…'; $("lVidBtn").disabled = true; $("lVids").querySelectorAll("button").forEach(x => { x.disabled = true; }); }
+      for (const [n, v] of list.entries()) {
+        if (v.path) continue; // already uploaded before a failed try
+        const file = v.file, of = list.length > 1 ? `Video ${n + 1} of ${list.length} · ` : "";
+        setP(of + "Shrinking…", 0, "Keep WhiteLight open until it's done.");
+        const out = await shrinkVideo(file, f => setP(of + "Shrinking…", f, "Keep WhiteLight open until it's done."));
+        if (out.size > 50 * 1048576) throw new Error(`${list.length > 1 ? "Video " + (n + 1) : "This video"} is still over 50 MB after shrinking. Trim it shorter and try again.`);
+        const ext = out === file ? ((file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "mp4") : out.name.split(".").pop();
+        const path = `${S.me.id}/${crypto.randomUUID()}.${ext}`, typed = out.type ? out : new Blob([out], { type: "video/mp4" });
+        setP(of + "Uploading…", 0, "0 of " + mb(typed.size));
+        await uploadClip(path, typed, f => setP(of + "Uploading…", f, mb(typed.size * f) + " of " + mb(typed.size) + (out !== file ? " · shrunk from " + mb(file.size) : "")));
+        v.path = path; setP(of + "Uploaded", 1, "");
       }
+      const clips = list.map(v => ({ path: v.path, caption: v.caption.trim() || null }));
       btn.innerHTML = '<span class="spin"></span> Saving…';
-      const { data: ins, error } = await sb.from("sets").insert({ athlete_id: S.me.id, lift: name, weight_kg: toKg(w), reps: r, set_count: setCount, rpe, notes: $("lN").value.trim() || null, performed_on: $("lD").value || today(), video_path, plan_ref: pre.planRef || null }).select("id").single();
+      const { data: ins, error } = await sb.from("sets").insert({ athlete_id: S.me.id, lift: name, weight_kg: toKg(w), reps: r, set_count: setCount, rpe, notes: $("lN").value.trim() || null, performed_on: $("lD").value || today(), video_path: clips[0]?.path || null, clips, plan_ref: pre.planRef || null }).select("id").single();
       if (error) throw error;
       if (ins?.id) notify("set", ins.id);
       close(); toast("Set logged. Your coach can see it now"); render(); if (lsGet("wl-rest", 180)) startRest();
-    } catch (err) { $("lErr").textContent = err.message || "Couldn't save. Check your connection."; btn.disabled = false; btn.textContent = "Save set"; $("lProg").hidden = true; }
+    } catch (err) { $("lErr").textContent = err.message || "Couldn't save. Check your connection."; btn.disabled = false; btn.textContent = "Save set"; $("lProg").hidden = true; $("lVidBtn").disabled = false; $("lVids").querySelectorAll("button").forEach(x => { x.disabled = false; }); }
   };
 }
 
@@ -611,6 +630,19 @@ function profileForm() {
   };
 }
 
+// ---------- MENU ----------
+const TAB_IC = { review: '<path d="M4 6h16M4 12h10M4 18h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="18" cy="16" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/>',
+    athletes: '<circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.6c1.8.7 3 2.5 3.5 5.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    plans: '<rect x="4" y="3.5" width="16" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    team: '<rect x="2.5" y="8" width="19" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="16.5" cy="12" r="1.6" fill="currentColor"/>',
+    home: '<path d="M4 11l8-7 8 7v8.5a1 1 0 0 1-1 1h-4.5V14h-5v6.5H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+    plates: '<path d="M1.5 12h3M19.5 12h3M9.5 12h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="4.5" y="7.5" width="2.5" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="7" y="4.5" width="3" height="15" rx="1.2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="14" y="4.5" width="3" height="15" rx="1.2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="17" y="7.5" width="2.5" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="2"/>',
+    meet: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 5.5H4.5c0 3 1 4.5 3.7 5M16 5.5h3.5c0 3-1 4.5-3.7 5M12 13v4M8.5 20h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' };
+function drawTabs(tabs, cur, act) {
+  $("tabs").hidden = false;
+  $("tabsIn").innerHTML = tabs.map(([k, l]) => `<button data-act="${act}" data-t="${k}" ${k === cur ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24" aria-hidden="true">${TAB_IC[k]}</svg>${l}${k === "review" && S.pending ? `<span class="badge">${S.pending}</span>` : ""}</button>`).join("");
+}
+
 // ---------- COACH ----------
 async function rCoach() {
   $("fab").hidden = true;
@@ -630,16 +662,12 @@ async function rCoach() {
     return;
   }
   const t = S.coachTab;
-  const IC = { review: '<path d="M4 6h16M4 12h10M4 18h7" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="18" cy="16" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/>',
-    athletes: '<circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.6c1.8.7 3 2.5 3.5 5.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-    plans: '<rect x="4" y="3.5" width="16" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-    team: '<rect x="2.5" y="8" width="19" height="8" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="16.5" cy="12" r="1.6" fill="currentColor"/>' };
-  $("tabs").hidden = false;
-  $("tabsIn").innerHTML = [["review", "Review"], ["athletes", "Lifters"], ["plans", "Programs"], ["team", "Team"]].map(([k, l]) => `<button data-act="ctab" data-t="${k}" ${k === t ? 'aria-current="page"' : ""}><svg viewBox="0 0 24 24">${IC[k]}</svg>${l}${k === "review" && S.pending ? `<span class="badge">${S.pending}</span>` : ""}</button>`).join("");
+  drawTabs([["review", "Review"], ["athletes", "Lifters"], ["plans", "Programs"], ["plates", "Plate Math"], ["team", "Team"]], t, "ctab");
   $("main").innerHTML = `<div id="cv"></div>`;
   if (t === "review") return rReview();
   if (t === "athletes") return S.athleteId ? rAthleteDetail() : rAthletes();
   if (t === "plans") return S.prog ? rProgram() : rPlans();
+  if (t === "plates") return rPlates();
   return rTeam();
 }
 const dayLabel = d => { d = String(d).slice(0, 10); const n = daysTo(d); if (n === 0) return "Today"; if (n === -1) return "Yesterday"; const x = parseD(d); return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][x.getDay()] + " " + fmtD(d); };
@@ -702,7 +730,7 @@ async function rAthleteDetail() {
       <label for="mNotes">Private notes</label><textarea id="mNotes" placeholder="Injuries, cues, goals… only you see these">${esc(m.coach_notes || "")}</textarea>
       <p class="err" id="mErr" aria-live="polite"></p><button class="btn full">Save</button></form>
     <h2>Progress</h2><div id="prog"><p class="muted"><span class="spin"></span></p></div>
-    <h2>Meet prep</h2><div id="cPlan"><p class="muted"><span class="spin"></span></p></div><div id="bw" style="margin-top:10px"></div>
+    <h2>Meet prep</h2><button class="btn full" style="margin-bottom:10px" data-act="meetDay" data-id="${m.athlete_id}">Open meet day</button><div id="cPlan"><p class="muted"><span class="spin"></span></p></div><div id="bw" style="margin-top:10px"></div>
     <h2>Sets</h2><div class="list" id="feed"><p class="muted"><span class="spin"></span></p></div>
     <button class="btn danger full" style="margin-top:20px" data-act="removeAthlete">Remove from team</button>`;
   $("mf").onsubmit = async e => { e.preventDefault(); const prog = $("mProg").value.trim();
@@ -721,12 +749,13 @@ async function rTeam() {
   const link = inviteLink(), t = S.team, pend = S.pending || 0, over = S.members.filter(m => (m.paid_until && daysTo(m.paid_until) < 0) || (m.monthly_fee && !m.paid_until)).length, fees = S.members.reduce((x, m) => x + (+m.monthly_fee || 0), 0);
   $("cv").innerHTML = `<h1>${esc(t.name)}</h1>
     <div class="grid2 dash"><div class="stat"><div class="l">Lifters</div><div class="v">${S.members.length}</div></div><div class="stat"><div class="l">To review</div><div class="v">${pend}</div></div><div class="stat"><div class="l">Overdue</div><div class="v ${over ? "bad" : ""}">${over}</div></div><div class="stat"><div class="l">Fees / month</div><div class="v">${fees ? r1(fees) : "–"}</div></div></div>
+    ${S.isHead ? `<button class="btn ghost full" style="margin-top:12px;background:var(--card)" data-act="renameTeam">✏️ Rename team</button>` : ""}
     <h2>Post to the team</h2>
     <form class="card" id="annF"><textarea id="annT" maxlength="1000" placeholder="e.g. Training cancelled Saturday. Meet entries close Friday." aria-label="Announcement"></textarea><button class="btn full" style="margin-top:10px">Post and notify everyone</button></form>
     <div id="annList" class="list" style="margin-top:10px"></div>
     <h2>Plan</h2><div id="planCard">${planCardHTML()}</div>
     <h2>Invite lifters</h2>
-    <div class="card"><div class="small muted" style="font-weight:600">Team code</div><div class="code">${esc(t.invite_code)}</div>
+    <div class="card"><div class="small muted" style="font-weight:600">Team code</div>${codeHTML(t.invite_code)}
     ${teamFull() ? `<p class="small bad" style="margin:0 0 10px;font-weight:600">Your team is full (${S.members.length} of ${S.team.plan_limit} lifters). New lifters can't join until you upgrade.</p>` : ""}
     <p class="small muted" style="margin:0 0 12px">Send this link to your lifters. They create an account and join your team automatically.</p>
     <button class="btn full" data-act="copyInvite">Copy invite link</button>
@@ -737,29 +766,26 @@ async function rTeam() {
     ${S.isHead ? `<h2>Team look</h2><div class="card"><div class="small muted" style="font-weight:600">Accent colour</div>
       <div class="row wrapr" style="gap:8px;margin:8px 0 14px">${BRAND.map(c => `<button class="sw" data-act="brandColor" data-c="${c}" style="background:${c}" aria-label="Colour ${c}" aria-pressed="${(t.brand_color || "#ffffff") === c}"></button>`).join("")}</div>
       <div class="row" style="gap:12px">${t.logo_path ? `<img class="tlogo sm" src="${esc(brandURL(t.logo_path))}" alt="Team logo">` : ""}<button class="btn ghost" data-act="brandLogo">${t.logo_path ? "Change logo" : "Upload team logo"}</button><input type="file" id="logoIn" accept="image/png,image/jpeg,image/webp" hidden></div>
-      <p class="small dim" style="margin-bottom:0">Your lifters see the logo and colour on their home screen.</p></div>
-      <button class="link small" data-act="renameTeam" style="margin-top:10px">Rename team</button>` : `<button class="link small" data-act="leaveTeam" style="margin-top:14px">Leave this team</button>`}`;
+      <p class="small dim" style="margin-bottom:0">Your lifters see the logo and colour on their home screen.</p></div>` : `<button class="link small" data-act="leaveTeam" style="margin-top:14px">Leave this team</button>`}`;
   loadAnnouncements(t.id).then(l => { if ($("annList")) $("annList").innerHTML = annHTML(l); });
   boardHTML().then(h => { if ($("board")) $("board").innerHTML = h; }).catch(() => { if ($("board")) $("board").innerHTML = `<div class="empty">Couldn't load the leaderboard.</div>`; });
   const cs = await loadCoaches(); S.names = Object.fromEntries(cs.map(c => [c.id, c.name]));
   if ($("coachList")) $("coachList").innerHTML = cs.map(c => `<div class="row sp" style="padding:6px 0"><span class="row" style="gap:10px">${avatar(c.name)}<span><b>${esc(c.name)}</b><br><span class="small ${c.pending ? "warn" : "muted"}">${c.head ? "Head coach" : c.pending ? "Waiting for your approval" : "Coach"}${c.id === S.me.id ? " · you" : ""}</span></span></span>${S.isHead && !c.head ? `<span class="row" style="gap:10px">${c.pending ? `<button class="btn" style="min-height:38px;padding:0 12px" data-act="okCoach" data-id="${c.id}">Approve</button>` : ""}<button class="link small" data-act="rmCoach" data-id="${c.id}">${c.pending ? "Decline" : "Remove"}</button></span>` : ""}</div>`).join("")
-    + (S.isHead ? `<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:12px"><div class="small muted" style="font-weight:600">Coach code</div><div class="code" style="font-size:28px">${esc(t.coach_code || "")}</div><p class="small muted" style="margin:0 0 10px">Assistant coaches use this link. They can review sets, reply and edit programs.</p><button class="btn ghost full" data-act="copyCoach">Copy coach invite link</button></div>` : "");
+    + (S.isHead ? `<div style="border-top:1px solid var(--line);margin-top:8px;padding-top:12px"><div class="small muted" style="font-weight:600">Coach code</div>${codeHTML(t.coach_code)}<p class="small muted" style="margin:0 0 10px">Assistant coaches use this link. They can review sets, reply and edit programs.</p><button class="btn ghost full" data-act="copyCoach">Copy coach invite link</button></div>` : "");
 }
 async function athleteExtras(m) {
-  const [hist, plan, bw, anns] = await Promise.all([loadHistory({ athlete: S.me.id }), loadPlan(S.me.id), loadBW(S.me.id), loadAnnouncements(m.team_id, 1)]);
+  const [hist, anns] = await Promise.all([loadHistory({ athlete: S.me.id }), loadAnnouncements(m.team_id, 1)]);
   S.athHist = hist; await todayCard(hist);
-  const cm = currentMeet(plan), tot = meetTotal(cm); if ($("meetSt") && tot) $("meetSt").textContent = `Last result: ${kg(tot)} total at ${cm.name || "your meet"} (${fmtD(cm.date)})`;
-  if ($("bw")) $("bw").innerHTML = bwCardHTML(bw, S.me.weight_class, true);
   const a = anns[0], seen = lsGet("wl-ann-seen", "");
   if (a && $("annBox") && a.created_at > seen && daysTo(a.created_at.slice(0, 10)) > -14) $("annBox").innerHTML = `<div class="ann big" style="margin-top:12px"><div class="row sp"><span class="small" style="font-weight:800;letter-spacing:.08em">📣 FROM ${esc((a.profiles?.full_name || "COACH").toUpperCase())}</span><button class="link small" data-act="dismissAnn" data-t="${esc(a.created_at)}" aria-label="Dismiss">✕</button></div><p>${esc(a.body)}</p><div class="small dim">${ago(a.created_at)}</div></div>`;
   boardHTML().then(h => { if ($("board")) $("board").innerHTML = h; }).catch(() => { if ($("board")) $("board").innerHTML = ""; });
 }
 async function coachMeetExtras(m) {
-  const [p, bw] = await Promise.all([loadPlan(m.athlete_id), loadBW(m.athlete_id)]), ms = meetsOf(p).filter(x => LIFTS.some(L => (x.att[L] || []).some(w => w != null))).reverse();
+  const [p, bw] = await Promise.all([loadPlan(m.athlete_id), loadBW(m.athlete_id)]), ms = meetsOf(p).filter(hasPlan).reverse();
   if ($("cPlan")) $("cPlan").innerHTML = ms.length ? ms.slice(0, 3).map(mt => { const tot = meetTotal(mt);
     return `<div class="card" style="margin-bottom:10px"><div class="row sp"><b>${esc(mt.name || "Meet")} · ${fmtD(mt.date)}</b>${tot ? `<span class="pill ok">Total ${kg(tot)}</span>` : ""}</div>
-      ${LIFTS.map(L => `<div class="row sp small" style="margin-top:8px"><span class="row" style="gap:6px">${liftBadge(L)}${L}</span><span>${(mt.att[L] || []).map((w, i) => `<span class="${mt.res[L]?.[i] === true ? "ok" : mt.res[L]?.[i] === false ? "bad" : "dim"}">${w != null ? r1(w) : "–"}</span>`).join(" · ") || "–"}</span></div>`).join("")}</div>`; }).join("")
-    : `<div class="card small muted">No meet results yet. The lifter logs them in Meet day mode.</div>`;
+      ${LIFTS.map(L => `<div class="row sp small" style="margin-top:8px"><span class="row" style="gap:6px">${liftBadge(L)}${L}</span><span>${(mt.att[L] || []).map((w, i) => `<span class="${mt.res[L]?.[i] === true ? "ok" : mt.res[L]?.[i] === false ? "bad" : "dim"}">${(w ?? mt.opt[L][i].find(x => x != null)) != null ? r1(w ?? mt.opt[L][i].find(x => x != null)) : "–"}</span>`).join(" · ") || "–"}</span></div>`).join("")}</div>`; }).join("")
+    : `<div class="card small muted">Nothing planned yet. Open meet day to set warm-ups, attempts and the checklist with your lifter.</div>`;
   if ($("bw")) $("bw").innerHTML = bw.length ? bwCardHTML(bw, m.profiles?.weight_class, false) : "";
 }
 // =====================================================================
@@ -796,6 +822,40 @@ function isFresh(s) {
   const r = S.reads && S.reads[s.id]; return !r || last.created_at > r;
 }
 function markRead(id) { const t = new Date().toISOString(); S.reads = S.reads || {}; S.reads[id] = t; sb.from("set_reads").upsert({ user_id: S.me.id, set_id: id, read_at: t }).then(() => {}, () => {}); }
+
+// ---------- several videos per entry (v1.99.3) ----------
+const MAX_CLIPS = 5;
+// Every video of an entry, in order. Entries from before v1.99.3 have only video_path.
+const clipsOf = s => { const c = Array.isArray(s.clips) ? s.clips.filter(x => x && typeof x.path === "string") : []; return c.length ? c.map(x => ({ path: x.path, caption: typeof x.caption === "string" ? x.caption : "" })) : s.video_path ? [{ path: s.video_path, caption: "" }] : []; };
+const clipLabel = s => { const n = clipsOf(s).length; return n > 1 ? ` · 🎥 ${n} videos` : n ? " · 🎥 Video" : s.video_deleted ? " · Clip cleared" : ""; };
+function viewerHTML(s) {
+  const c = clipsOf(s); if (!c.length) return ""; const many = c.length > 1;
+  return `<div class="vid" id="v-${s.id}"><div class="vwait"><span><span class="spin"></span> Loading video…</span></div>
+    ${many ? `<div class="vtop" aria-hidden="true"><div class="vbars">${c.map(() => "<i><b></b></i>").join("")}</div><span class="vcount" id="vCount"></span></div><button class="varr l" data-act="clip" data-i="prev" aria-label="Previous set">‹</button><button class="varr r" data-act="clip" data-i="next" aria-label="Next set">›</button>` : ""}
+    <p class="vcap" id="vCap" hidden></p></div>
+    ${many ? `<div class="vsets" role="group" aria-label="Choose a set">${c.map((_, i) => `<button class="tb" data-act="clip" data-i="${i}" aria-pressed="false">Set ${i + 1}</button>`).join("")}</div>` : ""}`;
+}
+// Show one of the entry's videos. Resolves with the video element once it is in the page.
+async function showClip(i, { play = false } = {}) {
+  const V = S.viewer; if (!V || i < 0 || i >= V.clips.length) return null; const box = $("v-" + V.id); if (!box) return null;
+  const rate = vidEl()?.playbackRate || 1; endDraw(); if (S.pinT != null) { S.pinT = null; pinChip(); } V.i = i;
+  const c = V.clips[i], cap = $("vCap"); cap.textContent = c.caption; cap.hidden = !c.caption;
+  if ($("vCount")) $("vCount").textContent = `Set ${i + 1} of ${V.clips.length}`;
+  box.querySelectorAll(".vbars b").forEach((b, k) => { b.style.width = k < i ? "100%" : "0"; });
+  box.querySelectorAll(".varr").forEach(b => { b.hidden = b.dataset.i === "prev" ? i === 0 : i === V.clips.length - 1; });
+  document.querySelectorAll("#panel .vsets button").forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+  if (!c.url || c.exp < Date.now()) { const { data, error } = await sb.storage.from("clips").createSignedUrl(c.path, 3600); if (error || !data) { if (S.viewer === V && V.i === i) box.querySelector("video,.vwait")?.replaceWith(Object.assign(document.createElement("div"), { className: "vwait", textContent: "Couldn't load the video." })); return null; } c.url = data.signedUrl; c.exp = Date.now() + 3e6; }
+  if (S.viewer !== V || V.i !== i || !box.isConnected) return null;
+  const v = document.createElement("video"); v.crossOrigin = "anonymous"; v.controls = true; v.playsInline = true; v.preload = "metadata"; if (S.queue) { v.autoplay = true; v.muted = true; } else if (play) v.autoplay = true; v.src = c.url;
+  v.addEventListener("loadedmetadata", () => { v.playbackRate = rate; }); v.addEventListener("timeupdate", () => { const b = box.querySelectorAll(".vbars b")[i]; if (b && v.duration) b.style.width = Math.min(100, v.currentTime / v.duration * 100) + "%"; });
+  box.querySelector("video,.vwait").replaceWith(v); return v;
+}
+// swipe between an entry's videos (not over the player's own controls, not while drawing)
+{ let st = null;
+  document.addEventListener("touchstart", e => { const box = e.target.closest?.("#panel .vid"); st = null; if (!box || S.draw || !(S.viewer?.clips.length > 1) || e.touches.length !== 1) return; const t = e.touches[0]; if (t.clientY > box.getBoundingClientRect().bottom - 64) return; st = [t.clientX, t.clientY]; }, { passive: true });
+  document.addEventListener("touchend", e => { if (!st) return; const t = e.changedTouches[0], dx = t.clientX - st[0], dy = t.clientY - st[1]; st = null; if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) showClip(S.viewer.i + (dx < 0 ? 1 : -1), { play: true }).catch(fail); }, { passive: true }); }
+// which moment, and which video, a comment is about
+const pinCols = (t = S.pinT) => ({ video_t: t ?? null, ...(t != null && S.viewer?.i ? { clip_i: S.viewer.i } : {}) });
 
 // ---------- video tools (slow-mo, frame step, pin time, draw, compare) ----------
 const vidEl = () => document.querySelector("#panel .vid video");
@@ -837,23 +897,25 @@ async function sendDrawing() {
     blob = await new Promise(r => o2.toBlob(r, "image/jpeg", 0.85)); }
   const path = `${S.me.id}/${crypto.randomUUID()}.jpg`;
   await uploadClip(path, blob, () => {}, "media");
-  const { data: cm, error } = await sb.from("comments").insert({ set_id: S.openSet, author_id: S.me.id, body: "", image_path: path, video_t: v.currentTime || null }).select("id").single(); if (error) throw error;
+  const { data: cm, error } = await sb.from("comments").insert({ set_id: S.openSet, author_id: S.me.id, body: "", image_path: path, ...pinCols(v.currentTime || 0) }).select("id").single(); if (error) throw error;
   notify("comment", cm.id); endDraw(); S.dirty = true; S.threadN = -1; await refreshThread(); toast("Marked-up frame sent");
 }
 async function compareSheet(id) {
-  const { data: s } = await sb.from("sets").select("id, athlete_id, lift, weight_kg, reps, rpe, performed_on, video_path").eq("id", id).single(); if (!s) return;
-  const { data: others } = await sb.from("sets").select("id, lift, weight_kg, reps, rpe, performed_on, video_path").eq("athlete_id", s.athlete_id).ilike("lift", s.lift).not("video_path", "is", null).neq("id", id).order("performed_on", { ascending: false }).limit(20);
-  S.compareBase = s;
-  open(`<button class="link" data-act="reopenSet" data-id="${id}">‹ Back to set</button><h2 style="margin-top:4px">Compare with…</h2><p class="muted small">Pick another ${esc(s.lift.toLowerCase())} with video.</p>
-    <div class="list">${(others || []).length ? others.map(o => `<button class="item" data-act="compareWith" data-id="${o.id}"><span><b>${kg(o.weight_kg)} × ${o.reps}</b>${o.rpe != null ? " @ RPE " + +o.rpe : ""}<br><span class="small muted">${fmtD(o.performed_on)}</span></span><span>›</span></button>`).join("") : `<div class="empty">No other ${esc(s.lift.toLowerCase())} videos yet.</div>`}</div>`);
+  const cols = "id, athlete_id, lift, weight_kg, reps, rpe, performed_on, video_path, clips", at = S.viewer?.id === id ? S.viewer.i : 0;
+  const { data: s } = await sb.from("sets").select(cols).eq("id", id).single(); if (!s) return;
+  const { data: others } = await sb.from("sets").select(cols).eq("athlete_id", s.athlete_id).ilike("lift", s.lift).not("video_path", "is", null).neq("id", id).order("performed_on", { ascending: false }).limit(20);
+  const pick = [s, ...(others || [])].flatMap(o => { const c = clipsOf(o); return c.map((x, i) => ({ o, i, x, many: c.length > 1 })); }).filter(p => !(p.o.id === id && p.i === at));
+  S.compareBase = { s, i: at }; S.comparePick = pick;
+  open(`<button class="link" data-act="reopenSet" data-id="${id}">‹ Back to set</button><h2 style="margin-top:4px">Compare with…</h2><p class="muted small">Pick another ${esc(s.lift.toLowerCase())} video.</p>
+    <div class="list">${pick.length ? pick.map(({ o, i, x, many }, k) => `<button class="item" data-act="compareWith" data-i="${k}"><span><b>${kg(o.weight_kg)} × ${o.reps}</b>${o.rpe != null ? " @ RPE " + +o.rpe : ""}<br><span class="small muted">${o.id === id ? "This entry" : fmtD(o.performed_on)}${many ? " · Set " + (i + 1) : ""}${x.caption ? " · " + esc(x.caption) : ""}</span></span><span>›</span></button>`).join("") : `<div class="empty">No other ${esc(s.lift.toLowerCase())} videos yet.</div>`}</div>`);
 }
-async function compareWith(otherId) {
-  const a = S.compareBase; const { data: b } = await sb.from("sets").select("id, lift, weight_kg, reps, rpe, performed_on, video_path").eq("id", otherId).single(); if (!a || !b) return;
-  const [ua, ub] = await Promise.all([a, b].map(x => sb.storage.from("clips").createSignedUrl(x.video_path, 3600)));
-  const lab = x => `${fmtD(x.performed_on)} · ${kg(x.weight_kg)} × ${x.reps}${x.rpe != null ? " @ " + +x.rpe : ""}`;
+async function compareWith(k) {
+  const A = S.compareBase, B = S.comparePick?.[k]; if (!A || !B) return; const a = A.s, b = B.o;
+  const [ua, ub] = await Promise.all([clipsOf(a)[A.i], B.x].map(c => sb.storage.from("clips").createSignedUrl(c.path, 3600)));
+  const lab = (x, i) => `${fmtD(x.performed_on)}${clipsOf(x).length > 1 ? " · Set " + (i + 1) : ""} · ${kg(x.weight_kg)} × ${x.reps}${x.rpe != null ? " @ " + +x.rpe : ""}`;
   open(`<button class="link" data-act="reopenSet" data-id="${a.id}">‹ Back to set</button><h2 style="margin-top:4px">Side by side</h2>
-    <div class="cmp"><figure><video id="cmpA" src="${esc(ua.data?.signedUrl || "")}" playsinline muted preload="auto"></video><figcaption>${lab(a)}</figcaption></figure>
-    <figure><video id="cmpB" src="${esc(ub.data?.signedUrl || "")}" playsinline muted preload="auto"></video><figcaption>${lab(b)}</figcaption></figure></div>
+    <div class="cmp"><figure><video id="cmpA" src="${esc(ua.data?.signedUrl || "")}" playsinline muted preload="auto"></video><figcaption>${lab(a, A.i)}</figcaption></figure>
+    <figure><video id="cmpB" src="${esc(ub.data?.signedUrl || "")}" playsinline muted preload="auto"></video><figcaption>${lab(b, B.i)}</figcaption></figure></div>
     <div class="vtools"><button class="btn" style="min-height:44px;padding:0 18px" data-act="cmpPlay">▶︎ Play both</button><button class="tb" data-act="cmpRestart">⟲ Restart</button>
       <div class="seg mini">${[0.25, 0.5, 1].map(r => `<button data-act="cmpRate" data-r="${r}" aria-pressed="${r === 1}">${r === 1 ? "1×" : r + "×"}</button>`).join("")}</div></div>
     <p class="small dim">Tip: start both clips at the same moment (for example the unrack) with the step buttons, then press Play both.</p>
@@ -886,7 +948,7 @@ async function sendVoice(btn) {
   const type = cleanType(v.blob.type) || "audio/mp4", ext = type.includes("webm") ? "webm" : type.includes("ogg") ? "ogg" : "m4a";
   const path = `${S.me.id}/${crypto.randomUUID()}.${ext}`;
   await uploadClip(path, new Blob([v.blob], { type: type === "audio/x-m4a" ? "audio/mp4" : type }), () => {}, "media");
-  const { data: cm, error } = await sb.from("comments").insert({ set_id: S.openSet, author_id: S.me.id, body: "", audio_path: path, video_t: S.pinT ?? null }).select("id").single(); if (error) throw error;
+  const { data: cm, error } = await sb.from("comments").insert({ set_id: S.openSet, author_id: S.me.id, body: "", audio_path: path, ...pinCols() }).select("id").single(); if (error) throw error;
   notify("comment", cm.id); S.voice = null; $("voiceBar").hidden = true; S.pinT = null; pinChip(); S.dirty = true; S.threadN = -1; await refreshThread(); toast("Voice note sent");
 }
 
@@ -903,60 +965,202 @@ function nextInQueue(id) {
 
 // ---------- meet prep (v1.5) ----------
 const classLimit = wc => { const m = String(wc || "").match(/(\d+(?:\.\d+)?)/); return m ? +m[1] : null; };
-async function loadPlan(athleteId) { const { data } = await sb.from("meet_plans").select("*").eq("athlete_id", athleteId).maybeSingle(); return data || { athlete_id: athleteId, data: {}, approved: false, _new: true }; }
-async function savePlan(p) {
-  const row = { athlete_id: p.athlete_id, data: p.data }; if (S.me.role === "coach") row.approved = !!p.approved;
-  const q = p._new ? sb.from("meet_plans").insert(row) : sb.from("meet_plans").update(row).eq("athlete_id", p.athlete_id);
-  const { data, error } = await q.select().single(); if (error) throw error; return data;
-}
-const wuText = o => { const w = warmups(o); return w.length ? `<b>Warm-ups:</b> ${w.map(x => x + " kg").join(" → ")} → opener ${r1(o)} kg` : ""; };
+async function loadPlan(athleteId, strict) { const { data, error } = await sb.from("meet_plans").select("*").eq("athlete_id", athleteId).maybeSingle(); if (error && strict) throw error; return data || { athlete_id: athleteId, data: {}, approved: false, _new: true }; }
 function warmups(opener) { if (!opener) return []; const out = [20]; for (const f of [0.4, 0.55, 0.7, 0.8, 0.88, 0.94]) { const w = rd(opener * f); if (w > out.at(-1)) out.push(w); } return out; }
-// Meets are stored per date in meet_plans.data.meets: { "2027-01-30": { name, att: { Squat: [kg, kg, kg] }, res: { Squat: [true, false, null] } } }
+// Meets are stored per date in meet_plans.data.meets. att/res hold the attempts taken and how they went (charts and leaderboard read these); opt holds the planned options (1, 2A-C, 3A-C),
+// pick which option was taken, rec record attempts, wu warm-up sets, note the notes per lift, why the quick reason for a red light. Both people can write here, so everything is cleaned before it is used.
+const str = (v, n) => typeof v === "string" ? v.slice(0, n) : "";
+const numN = v => v != null && v !== "" && Number.isFinite(+v) && +v >= 0 && +v <= 1000 ? +v : null;
+function cleanMeet(x) {
+  x = x && typeof x === "object" ? x : {}; const o = { name: str(x.name, 80), div: str(x.div, 40), att: {}, res: {}, opt: {}, pick: {}, rec: {}, wu: {}, note: {}, why: {} };
+  for (const L of LIFTS) {
+    const A = o.att[L] = [0, 1, 2].map(i => numN(x.att?.[L]?.[i])); o.res[L] = [0, 1, 2].map(i => { const r = x.res?.[L]?.[i]; return r === true || r === false ? r : null; });
+    const O = o.opt[L] = [0, 1, 2].map(i => Array.from({ length: i ? 3 : 1 }, (_, j) => numN(x.opt?.[L]?.[i]?.[j]))), P = o.pick[L] = [0, 1, 2].map(i => { const p = x.pick?.[L]?.[i]; return i === 0 ? 0 : [0, 1, 2].includes(p) ? p : A[i] != null ? Math.max(0, O[i].indexOf(A[i])) : null; });
+    for (const i of [0, 1, 2]) if (P[i] != null) { if (A[i] != null || i === 0) O[i][P[i]] = A[i]; else P[i] = null; }
+    o.rec[L] = O.map((a, i) => a.map((_, j) => x.rec?.[L]?.[i]?.[j] === true));
+    const w = x.wu?.[L]; o.wu[L] = Array.isArray(w) ? w.slice(0, 12).map((r, j) => ({ id: str(r?.id, 12) || "r" + j, w: numN(r?.w), reps: str(r?.reps, 40), belt: r?.belt === true })) : [];
+    o.note[L] = str(x.note?.[L], 1000);
+    o.why[L] = [0, 1, 2].map(i => str(x.why?.[L]?.[i], 40));
+  }
+  return o;
+}
 function meetsOf(p) {
-  const d = p?.data || {}, ms = { ...(d.meets || {}) };
+  const d = p?.data || {}, ms = { ...(d.meets && typeof d.meets === "object" ? d.meets : {}) };
   if (d.plan && Object.keys(d.plan).length && !Object.keys(ms).length) ms[d.date || today()] = { name: d.name || "", att: d.plan, res: d.results || {} }; // older saved attempts
-  return Object.entries(ms).map(([date, x]) => ({ date, name: x.name || "", att: x.att || {}, res: x.res || {} })).sort((a, b) => a.date.localeCompare(b.date));
+  return Object.entries(ms).filter(([date]) => /^\d{4}-\d\d-\d\d$/.test(date)).map(([date, x]) => ({ date, ...cleanMeet(x) })).sort((a, b) => a.date.localeCompare(b.date));
 }
 const madeBest = (mt, L) => { let b = null; (mt.att[L] || []).forEach((w, i) => { if (mt.res[L]?.[i] === true && w != null) b = Math.max(b || 0, +w); }); return b; };
 const meetTotal = mt => mt && LIFTS.every(L => madeBest(mt, L) != null) ? LIFTS.reduce((s, L) => s + madeBest(mt, L), 0) : null;
-const currentMeet = p => { const ms = meetsOf(p).filter(m => LIFTS.some(L => madeBest(m, L) != null)); return ms.at(-1) || null; };
 // made attempts become singles at RPE 10, so the progress charts count them
 const meetSets = p => meetsOf(p).flatMap(m => LIFTS.flatMap(L => (m.att[L] || []).map((w, i) => m.res[L]?.[i] === true && w != null ? { lift: L, weight_kg: +w, reps: 1, rpe: 10, performed_on: m.date, verdict: "good", meet: true } : null).filter(Boolean)));
-async function meetDay() {
-  const p = await loadPlan(S.me.id), m = S.membership; S.plan = p;
-  const date = S.meetDate || (m?.meet_date && daysTo(m.meet_date) >= -3 ? m.meet_date : today()); S.meetDate = date;
-  const all = meetsOf(p), mt = all.find(x => x.date === date) || { date, name: m?.meet_date === date ? m.meet_name || "" : "", att: {}, res: {} };
-  const kit = lsGet("wl-kit", {}), tot = meetTotal(mt);
-  const KIT = ["Singlet", "Belt", "Knee sleeves", "Wrist wraps", "Squat shoes", "Deadlift shoes", "Long socks", "T-shirt", "Chalk", "ID / passport", "Federation card", "Food & water"];
-  const past = all.filter(x => x.date !== date && meetTotal(x) != null).reverse();
-  open(`<div class="meetday">
-    <div class="small muted" style="font-weight:700;letter-spacing:.1em">MEET DAY</div>
-    <div class="grid2" style="margin-top:6px"><div><label for="mdName" style="margin-top:0">Meet</label><input id="mdName" value="${esc(mt.name)}" placeholder="e.g. Nationals"></div><div><label for="mdDate" style="margin-top:0">Date</label><input id="mdDate" type="date" value="${esc(date)}"></div></div>
-    <div class="muted small" style="margin-top:6px">${daysTo(date) > 0 ? daysTo(date) + " days to go" : daysTo(date) === 0 ? "Today" : "Results"}. Enter each attempt in ${unit()}, then tap ⚪ made or 🔴 missed.</div>
-    ${tot ? `<div class="card" style="margin-top:12px;text-align:center"><div class="small muted">Total</div><div class="num" style="font-family:var(--cond);font-size:44px;font-weight:800">${kg(tot)}</div><div class="small muted">${lb(tot)}</div></div>` : ""}
-    ${LIFTS.map(L => { const a = mt.att[L] || [], r = mt.res[L] || [], w = warmups(a[0]);
-      return `<div class="card" style="margin-top:10px"><div class="row" style="gap:8px">${liftBadge(L)}<b>${L}</b>${madeBest(mt, L) ? `<span class="pill ok" style="margin-left:auto">Best ${kg(madeBest(mt, L))}</span>` : ""}</div>
-      <div class="attrow">${[0, 1, 2].map(i => `<div class="atc ${r[i] === true ? "made" : r[i] === false ? "miss" : ""}"><div class="small dim">${["1st", "2nd", "3rd"][i]}</div>
-        <input class="atw" inputmode="decimal" data-att="${L}" data-i="${i}" value="${a[i] != null ? fromKg(a[i]) : ""}" aria-label="${L} attempt ${i + 1} in ${unit()}">
-        <div class="row" style="gap:4px;justify-content:center"><button class="mk" data-act="attRes" data-l="${L}" data-i="${i}" data-v="1" aria-label="Made" aria-pressed="${r[i] === true}">⚪</button><button class="mk" data-act="attRes" data-l="${L}" data-i="${i}" data-v="0" aria-label="Missed" aria-pressed="${r[i] === false}">🔴</button></div></div>`).join("")}</div>
-      <div class="small muted" id="wu-${L}" style="margin-top:8px">${wuText(a[0])}</div></div>`; }).join("")}
-    <p class="small dim" style="margin-top:10px">Made lifts count as singles in your progress charts and estimated max.</p>
-    ${past.length ? `<h3 class="thhead">Past meets</h3>${past.map(x => `<div class="row sp small" style="padding:6px 0;border-top:1px solid var(--line)"><span><b>${esc(x.name || "Meet")}</b> · ${fmtD(x.date)}</span><span>${kg(meetTotal(x))}</span></div>`).join("")}` : ""}
-    <h3 class="thhead">Kit checklist</h3>
-    <div class="kit">${KIT.map(k => `<label class="kchk"><input type="checkbox" data-kit="${esc(k)}" ${kit[k] ? "checked" : ""}> ${esc(k)}</label>`).join("")}</div>
-    <button class="btn ghost full" style="margin-top:14px" data-act="closeMeet">Done</button></div>`);
+// Meet day. The lifter has it on the Meet Prep tab; a coach opens it for one of their lifters. S.mt says whose it is, S.meetLift which lift's card is open.
+const KIT = ["Singlet", "Belt", "Knee sleeves", "Wrist wraps", "Squat shoes", "Deadlift shoes", "Long socks", "T-shirt", "Chalk", "ID / passport", "Federation card", "Food & water"];
+const WHY = { Squat: ["Depth", "Early start", "Early rack", "Foot moved", "Couldn't finish"], Bench: ["Early press", "Early rack", "Butt came up", "Uneven lockout", "Couldn't finish"], Deadlift: ["Early down", "Hitching", "Soft lockout", "Grip", "Couldn't finish"] };
+const optName = (i, j) => i ? (i + 1) + "ABC"[j] : "1", otherUnit = v => v == null ? "" : unit() === "lb" ? r1(v) + " kg" : lb(v);
+// The checklist is saved with the meet plan, so lifter and coach share it. Until someone changes it, it is the standard list (with what this phone had ticked).
+function kitOf(p) {
+  const k = p?.data?.kit; if (Array.isArray(k)) return k.filter(x => x && typeof x.n === "string" && x.n).map(x => ({ n: x.n.slice(0, 40), on: x.on === true })).slice(0, 60);
+  const old = S.me.role === "athlete" ? lsGet("wl-kit", {}) || {} : {}; return KIT.map(n => ({ n, on: !!old[n] }));
 }
-// saves run one after another so quick edits on meet day never overwrite each other
-function saveMeet(change) { const run = (S.meetQ || Promise.resolve()).catch(() => {}).then(() => saveMeetNow(change)); S.meetQ = run; return run; }
-async function saveMeetNow(change) {
-  const p = S.plan, ms = { ...(p.data.meets || {}) }; for (const x of meetsOf(p)) if (!ms[x.date]) ms[x.date] = { name: x.name, att: x.att, res: x.res };
-  const date = S.meetDate, mt = ms[date] ? JSON.parse(JSON.stringify(ms[date])) : { name: "", att: {}, res: {} }; mt.att = mt.att || {}; mt.res = mt.res || {};
-  change(mt); ms[date] = mt; const data = { ...p.data, meets: ms }; delete data.plan; delete data.results;
-  p.data = data; S.plan = await savePlan(p); S.dirty = true;
+async function meetDay(athleteId) {
+  const coach = S.me.role === "coach", m = coach ? S.members.find(x => x.athlete_id === athleteId) : S.membership; if (coach && !m) return;
+  const id = coach ? athleteId : S.me.id; if (S.mt?.id !== id) { S.meetDate = null; S.kitEdit = false; S.meetLift = null; } S.mt = { id, m };
+  if (coach) open(`<div id="mdBox"><p class="muted" style="text-align:center;padding:30px 0"><span class="spin"></span></p></div>`);
+  let p; try { [p, S.meetNotes] = await Promise.all([loadPlan(id, true), loadMeetNotes(id)]); } catch (e) { if ($("mdBox")) $("mdBox").innerHTML = `<div class="empty">Couldn't load meet day. Check your connection.<br><button class="btn ghost" style="margin-top:12px" data-act="meetDay" data-id="${esc(id)}">Try again</button></div>`; return; }
+  if (S.mt?.id !== id) return; S.plan = p; drawMeet();
+  clearInterval(S.meetPoll); S.meetPoll = setInterval(meetSync, 8000);
 }
-async function setAttemptResult(L, i, v) {
-  await S.meetQ; await saveMeet(mt => { const arr = (mt.res[L] || [null, null, null]).slice(); arr[i] = arr[i] === v ? null : v; mt.res[L] = arr; }); await meetDay();
+// While it is open, pick up what the other person changed. Never while someone is typing or a change is being saved.
+async function meetSync() {
+  const box = $("mdBox"); if (!box || !S.mt) return clearInterval(S.meetPoll);
+  const busy = () => S.meetBusy || !$("ask").hidden || $("mdBox") !== box || (box.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]),textarea")) || [...box.querySelectorAll("[data-draft]")].some(x => x.value);
+  if (document.visibilityState !== "visible" || busy()) return; const id = S.mt.id;
+  try { const [p, n] = await Promise.all([loadPlan(id, true), loadMeetNotes(id)]); if (S.mt?.id !== id || busy() || (p.updated_at === S.plan?.updated_at && n.length === S.meetNotes.length)) return; S.plan = p; S.meetNotes = n; drawMeet(); } catch (e) {}
 }
+// What lifter and coach wrote about the red lights. Its own table, so nobody can change the other person's words.
+async function loadMeetNotes(id) {
+  const { data, error } = await sb.from("meet_notes").select("id, author_id, meet_date, lift, attempt, body, created_at").eq("athlete_id", id).order("created_at", { ascending: false }).limit(300); if (error) throw error;
+  S.names = S.names || {}; const unknown = [...new Set(data.map(c => c.author_id))].filter(x => x !== S.me.id && !S.names[x]);
+  if (unknown.length) { const { data: ps } = await sb.from("profiles").select("id, full_name").in("id", unknown); for (const p of ps || []) S.names[p.id] = p.full_name; }
+  return data.reverse();
+}
+const notesFor = (L, i) => (S.meetNotes || []).filter(n => n.meet_date === S.meetDate && n.lift === L && n.attempt === i);
+const meetTop = () => { if (S.me.role === "coach") $("panel").scrollTop = 0; else window.scrollTo(0, 0); };
+const hasPlan = x => LIFTS.some(L => x.att[L].concat(...x.opt[L]).some(w => w != null));
+const meetName = date => S.mt?.m?.meet_date === date ? S.mt.m.meet_name || "" : "";
+const thisMeet = () => meetsOf(S.plan).find(x => x.date === S.meetDate) || { date: S.meetDate, ...cleanMeet({ name: meetName(S.meetDate) }) };
+function drawMeet() {
+  const box = $("mdBox"); if (!box) return; const { m } = S.mt;
+  if (!S.meetDate) S.meetDate = m?.meet_date && daysTo(m.meet_date) >= -14 ? m.meet_date : meetsOf(S.plan).filter(x => daysTo(x.date) >= -14 && hasPlan(x))[0]?.date || today();
+  const mt = thisMeet(); box.innerHTML = S.meetLift ? meetLiftHTML(mt, S.meetLift) : meetHomeHTML(mt);
+}
+const meetWho = () => S.me.role === "coach" ? S.mt.m.profiles || {} : S.me;
+function meetHomeHTML(mt) {
+  const p = S.plan, coach = S.me.role === "coach", who = meetWho(), date = mt.date, d = daysTo(date), tot = meetTotal(mt), kit = kitOf(p), PR = [who.best_squat, who.best_bench, who.best_deadlift].map(v => v == null ? null : +v), past = meetsOf(p).filter(x => x.date !== date && hasPlan(x)).reverse();
+  const sh = v => v == null ? "–" : unit() === "lb" ? r1(v * LB) : r1(v), span = a => { const v = a.filter(x => x != null); if (!v.length) return "–"; const lo = Math.min(...v), hi = Math.max(...v); return lo === hi ? sh(lo) : sh(lo) + "–" + sh(hi); };
+  const sum = (i, j) => { const v = LIFTS.map(L => mt.opt[L][i][j]); return v.some(x => x == null) ? null : v.reduce((a, b) => a + b, 0); };
+  return `<div class="meetday">${coach ? `<div class="small muted" style="font-weight:700;letter-spacing:.1em">MEET DAY</div>` : ""}
+    <div class="hero" style="padding:16px;margin-top:8px"><div class="row sp" style="align-items:flex-start"><div><b style="font-size:20px">${esc(who.full_name || "Lifter")}</b><div class="small muted">${[mt.div, who.weight_class].filter(Boolean).map(esc).join(" · ") || (coach ? "" : "Add your weight class in My details")}</div></div><div style="text-align:right"><b>${d > 0 ? `${d} day${d > 1 ? "s" : ""} to go` : d === 0 ? "Today" : "Finished"}</b><div class="small muted">${fmtD(date)} ${date.slice(0, 4)}</div></div></div>
+      <div class="g4">${[["Squat PR", PR[0]], ["Bench PR", PR[1]], ["Deadlift PR", PR[2]], ["Total PR", PR.every(v => v != null) ? PR.reduce((a, b) => a + b, 0) : null]].map(([l, v]) => `<div><div class="small dim">${l}</div><div class="v">${sh(v)}${v == null ? "" : `<small> ${unit()}</small>`}</div></div>`).join("")}</div></div>
+    ${tot ? `<div class="card" style="margin-top:12px;text-align:center"><div class="small muted">Total</div><div style="font-family:var(--cond);font-size:44px;font-weight:800;line-height:1.1">${kg(tot)}</div><div class="small muted">${lb(tot)}</div></div>` : ""}
+    <div class="grid2" style="margin-top:12px"><div><label for="mdName" style="margin-top:0">Meet</label><input id="mdName" maxlength="80" value="${esc(mt.name)}" placeholder="e.g. Nationals"></div><div><label for="mdDate" style="margin-top:0">Date</label><input id="mdDate" type="date" value="${esc(date)}"></div></div>
+    <label for="mdDiv">Age division</label><input id="mdDiv" maxlength="40" value="${esc(mt.div)}" placeholder="e.g. Junior, Open, Masters 1">
+    <p class="small muted" style="margin:14px 0 0">Tap a lift to open its card. Weights are in ${unit()}.</p>
+    ${LIFTS.map(L => `<button type="button" class="card lcard" data-act="meetLift" data-l="${L}"><span class="row sp"><span class="row">${liftBadge(L)}<b style="font-size:18px">${L === "Bench" ? "Bench press" : L}</b></span><span class="row">${madeBest(mt, L) ? `<span class="pill ok">Best ${kg(madeBest(mt, L))}</span>` : ""}<span class="dim" style="font-size:20px">›</span></span></span>
+      <span class="attrow">${[0, 1, 2].map(i => { const r = mt.res[L][i]; return `<span class="atc ${r === true ? "made" : r === false ? "miss" : ""}"><span class="small dim">${["1st", "2nd", "3rd"][i]}</span><span class="w" style="display:block;font-size:21px">${mt.pick[L][i] != null && mt.att[L][i] != null ? sh(mt.att[L][i]) : span(mt.opt[L][i])}</span></span>`; }).join("")}</span></button>`).join("")}
+    ${debriefHTML(mt)}
+    <h3 class="thhead">Total if all three are made</h3><div class="card" style="padding:4px 14px">${["Openers", "2nd attempts", "3rd attempts"].map((l, i) => `<div class="trow"><span class="small muted">${l}</span>${mt.opt.Squat[i].map((_, j) => `<span class="c">${i ? `<small>${"ABC"[j]}</small> ` : ""}${sh(sum(i, j))}</span>`).join("")}</div>`).join("")}</div>
+    <p class="small dim" style="margin-top:10px">Made lifts count as singles in ${coach ? "their" : "your"} progress charts and estimated max.</p>
+    ${past.length ? `<h3 class="thhead">Other meets</h3>${past.map(x => `<button type="button" class="row sp small prow" data-act="meetGo" data-d="${x.date}"><span><b>${esc(x.name || "Meet")}</b> · ${fmtD(x.date)} ${x.date.slice(0, 4)}</span><span>${meetTotal(x) != null ? kg(meetTotal(x)) : daysTo(x.date) >= 0 ? "Planned" : "No total"} ›</span></button>`).join("")}` : ""}
+    <div class="row sp" style="margin-top:14px"><h3 class="thhead" style="margin:0">Checklist</h3><button class="link small" data-act="kitEdit">${S.kitEdit ? "Done" : "Edit"}</button></div>
+    ${S.kitEdit ? `<div class="card" style="padding:4px 14px">${kit.map(k => `<div class="row sp kitr"><b>${esc(k.n)}</b><button class="mk bad" data-act="kitDel" data-n="${esc(k.n)}" aria-label="Remove ${esc(k.n)}">✕</button></div>`).join("") || `<p class="small muted">Nothing on the list yet.</p>`}</div>
+      <form id="kitAdd" class="row" style="gap:8px;margin-top:10px"><input id="kitNew" data-draft maxlength="40" placeholder="Add something, e.g. Snacks" aria-label="Add to the checklist"><button class="btn" style="flex:none">Add</button></form>
+      <p class="small dim" style="margin:8px 0 0">${coach ? "You and your lifter share this list." : "You and your coach share this list."}</p>`
+      : kit.length ? `<div class="kit">${kit.map(k => `<label class="kchk"><input type="checkbox" data-kit="${esc(k.n)}" ${k.on ? "checked" : ""}> ${esc(k.n)}</label>`).join("")}</div>` : `<p class="small muted">Nothing on the list. Tap Edit to add things.</p>`}
+    ${coach ? `<button class="btn ghost full" style="margin-top:14px" data-act="closeMeet">Done</button>` : ""}</div>`;
+}
+// One lift's card, laid out like a coach's meet sheet: warm-up, attempts with A/B/C options, notes
+function meetLiftHTML(mt, L) {
+  const u = unit(), o = u === "lb" ? "kg" : "lb", wu = mt.wu[L], sug = wu.length ? [] : warmups(mt.opt[L][0][0]), cell = v => v == null ? "" : fromKg(v);
+  const row = (i, j) => { const v = mt.opt[L][i][j], on = mt.pick[L][i] === j, r = on ? mt.res[L][i] : null, n = optName(i, j), done = mt.res[L][i] != null;
+    return `<div class="arow ${r === true ? "made" : r === false ? "miss" : on && i ? "pick" : ""}"><b>${n}</b><input inputmode="decimal" autocomplete="off" data-opt="${i},${j}" value="${cell(v)}" aria-label="${L} attempt ${n} in ${u}"><span class="conv small muted">${otherUnit(v)}</span><span class="acts"><button type="button" class="mk rec" data-act="recTog" data-i="${i}" data-j="${j}" aria-pressed="${mt.rec[L][i][j]}" aria-label="Record attempt">REC</button>${on ? `<button type="button" class="mk" data-act="attRes" data-i="${i}" data-v="1" aria-label="${n} made" aria-pressed="${r === true}">⚪</button><button type="button" class="mk" data-act="attRes" data-i="${i}" data-v="0" aria-label="${n} missed" aria-pressed="${r === false}">🔴</button>` : done ? "" : `<button type="button" class="mk pk" data-act="attPick" data-i="${i}" data-j="${j}">Pick</button>`}</span></div>`; };
+  return `<div class="meetday"><button type="button" class="link" data-act="meetLift" data-l="">‹ All lifts</button>
+    <div class="row sp" style="margin:2px 0 12px"><span class="row">${liftBadge(L)}<h1 style="margin:0">${L === "Bench" ? "Bench press" : L}</h1></span><span class="small muted" style="text-align:right">${esc([meetWho().full_name, mt.name].filter(Boolean).join(" · "))}</span></div>
+    <div class="card" style="padding:12px 14px"><b>Warm up</b>${wu.length ? `<div class="wrow h"><span>#</span><span>${u}</span><span>${o}</span><span>Reps</span><span></span><span></span></div>${wu.map(({ id, w, reps, belt }, j) => `<div class="wrow"><span class="dim">${j + 1}</span><input inputmode="decimal" autocomplete="off" data-wu="${esc(id)}" data-f="w" value="${cell(w)}" aria-label="Warm-up ${j + 1} weight in ${u}"><span class="conv small muted">${otherUnit(w)}</span><input data-wu="${esc(id)}" data-f="reps" maxlength="40" autocomplete="off" value="${esc(reps)}" placeholder="Reps" aria-label="Warm-up ${j + 1} reps"><button type="button" class="mk belt" data-act="wuBelt" data-id="${esc(id)}" aria-pressed="${belt}" aria-label="Warm-up ${j + 1} with belt">Belt</button><button type="button" class="link small" data-act="wuDel" data-id="${esc(id)}" aria-label="Remove warm-up ${j + 1}">✕</button></div>`).join("")}<p class="small dim" style="margin:8px 0 0">Tap Belt for the sets done with a belt.</p>` : `<p class="small muted" style="margin:6px 0 0">${sug.length ? `Suggested from the opener: ${sug.map(w => u === "lb" ? r1(w * LB) : r1(w)).join(" → ")} ${u}` : "No warm-ups yet. Type the opener below for suggestions, or add your own."}</p>`}
+      <div class="grid2" style="margin-top:10px;${sug.length ? "" : "grid-template-columns:1fr"}">${sug.length ? `<button type="button" class="btn ghost" style="min-height:44px" data-act="wuFill">Use these</button>` : ""}<button type="button" class="add" data-act="wuAdd" ${wu.length >= 12 ? "disabled" : ""}>+ Add a set</button></div></div>
+    <div class="card" style="padding:12px 14px;margin-top:10px"><b>Attempts</b><div class="arow h"><span></span><span>${u}</span><span>${o}</span><span></span></div>${row(0, 0)}<div style="height:10px"></div>${[0, 1, 2].map(j => row(1, j)).join("")}<div style="height:10px"></div>${[0, 1, 2].map(j => row(2, j)).join("")}
+      <p class="small dim" style="margin:10px 0 0">Pick A, B or C for the attempt you take, then ⚪ made or 🔴 missed. REC marks a record attempt.</p></div>
+    <div class="card" style="padding:12px 14px;margin-top:10px"><label for="mdNote" style="margin-top:0">Notes</label><textarea id="mdNote" maxlength="1000" placeholder="Cues, rack height, belt…">${esc(mt.note[L])}</textarea></div>
+    <button type="button" class="btn ghost full" style="margin-top:14px" data-act="meetLift" data-l="">Done</button></div>`;
+}
+// Red lights: why it was missed, and the talk about it afterwards
+const redLights = mt => LIFTS.flatMap(L => [0, 1, 2].filter(i => mt.res[L][i] === false).map(i => ({ L, i, w: mt.att[L][i], n: optName(i, mt.pick[L][i] ?? 0), tag: mt.why[L][i], msgs: notesFor(L, i) })));
+function debriefHTML(mt) {
+  const rl = redLights(mt); if (!rl.length) return "";
+  return `<h3 class="thhead">Debrief · red lights</h3>${rl.map(({ L, i, w, n, tag, msgs }) => `<div class="card" style="margin-bottom:10px;padding:14px"><div class="row sp wrapr"><span class="row">${liftBadge(L)}<b>${L} ${n} · ${w == null ? "–" : unit() === "lb" ? lb(w) : kg(w)}</b></span>${tag ? `<span class="pill bad">${esc(tag)}</span>` : ""}</div>
+    ${msgs.length ? `<div class="thread" style="margin-top:10px">${msgs.map(c => { const mine = c.author_id === S.me.id; return `<div class="bub${mine ? " me" : ""}"><div class="who">${esc(nameOf(c.author_id))} · ${ago(c.created_at)}</div><p>${esc(c.body)}</p></div>`; }).join("")}</div>` : ""}
+    ${tag || msgs.length ? `<form class="row" style="gap:8px;margin-top:10px" data-why="${L},${i}"><input data-draft maxlength="1000" autocomplete="off" placeholder="Reply…" aria-label="Reply about ${L} ${n}" style="min-height:44px"><button class="btn" style="min-height:44px;flex:none">Send</button></form>` : `<button type="button" class="btn ghost full" style="margin-top:10px" data-act="askWhy" data-l="${L}" data-i="${i}">Why was this lift red lighted?</button>`}</div>`).join("")}`;
+}
+function askWhy(L, i) {
+  const mt = thisMeet(), r = redLights(mt).find(x => x.L === L && x.i === i); if (!r) return; let tag = r.tag;
+  $("askIn").innerHTML = `<div class="row sp">${`<span class="lights red" aria-hidden="true"><i></i><i></i><i></i></span>`}<span class="small muted">${L} · ${r.n} · ${r.w == null ? "–" : unit() === "lb" ? lb(r.w) : kg(r.w)}</span></div>
+    <h2 style="margin:10px 0 4px;font-size:20px">Why was this lift red lighted?</h2><p class="small muted" style="margin:0 0 12px">Saved for the debrief ${S.me.role === "coach" ? "with your lifter" : "with your coach"}.</p>
+    <form id="whyF"><div class="chips" id="whyT">${WHY[L].map(t => `<button type="button" class="chip" data-t="${esc(t)}" aria-pressed="${t === tag}">${esc(t)}</button>`).join("")}</div>
+    <textarea id="whyX" maxlength="1000" rows="2" style="margin-top:12px" placeholder="What happened?" aria-label="What happened"></textarea><p class="err" id="whyE" aria-live="polite" style="margin:4px 0"></p><button class="btn full">Send</button></form><button type="button" class="link small" style="width:100%" data-act="whyLater">Answer later</button>`;
+  $("ask").hidden = false;
+  $("whyT").onclick = e => { const b = e.target.closest("[data-t]"); if (!b) return; tag = tag === b.dataset.t ? "" : b.dataset.t; $("whyT").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.t === tag)); };
+  $("whyF").onsubmit = async e => { e.preventDefault(); const t = $("whyX").value.trim(), btn = e.target.querySelector(".btn.full"); if (!tag && !t) return $("whyE").textContent = "Tap a reason or type what happened.";
+    btn.disabled = true; try { await saveWhy(L, i, t, tag); $("ask").hidden = true; drawMeet(); toast("Saved for the debrief"); } catch (er) { $("whyE").textContent = "Couldn't save. Check your connection."; btn.disabled = false; } };
+}
+async function saveWhy(L, i, t, tag) {
+  const id = S.mt.id, meet_date = S.meetDate;
+  if (tag != null && tag !== thisMeet().why[L][i]) await saveMeet(mt => { mt.why[L][i] = tag; });
+  if (t) { const { error } = await sb.from("meet_notes").insert({ athlete_id: id, author_id: S.me.id, meet_date, lift: L, attempt: i, body: t }); if (error) throw error; const n = await loadMeetNotes(id); if (S.mt?.id === id) S.meetNotes = n; }
+}
+// Lifter and coach can both edit. Every save starts from the newest saved copy, makes only its own change, and tries again if the other person saved in between. Saves run one after another.
+function changePlan(change) { const id = S.mt.id; S.meetBusy = (S.meetBusy || 0) + 1; const run = (S.meetQ || Promise.resolve()).catch(() => {}).then(() => changePlanNow(id, change)).finally(() => { S.meetBusy--; }); S.meetQ = run; return run; }
+async function changePlanNow(id, change) {
+  for (let i = 0; i < 6; i++) {
+    const p = await loadPlan(id, true), data = JSON.parse(JSON.stringify(p.data || {}));
+    if (!data.meets || typeof data.meets !== "object") data.meets = {}; for (const { date, ...x } of meetsOf(p)) if (!data.meets[date]) data.meets[date] = x; delete data.plan; delete data.results;
+    change(data, p);
+    const { data: saved, error } = p._new ? await sb.from("meet_plans").insert({ athlete_id: id, data }).select().maybeSingle() : await sb.from("meet_plans").update({ data }).eq("athlete_id", id).eq("updated_at", p.updated_at).select().maybeSingle();
+    if (error && error.code !== "23505") throw error;
+    if (saved) { if (S.mt?.id === id) S.plan = saved; return; }
+  }
+  throw new Error("Couldn't save that change. Try again.");
+}
+function saveMeet(change) { const date = S.meetDate, name = meetName(date); return changePlan(d => { const mt = cleanMeet(d.meets[date] || { name }); change(mt); d.meets[date] = mt; }); }
+const saveKit = change => changePlan((d, p) => { d.kit = change(kitOf(p)); });
+const saveOpt = (L, i, j, v) => saveMeet(mt => { mt.opt[L][i][j] = v; if (mt.pick[L][i] === j) { mt.att[L][i] = v; if (v == null) mt.res[L][i] = null; } });
+const pickAttempt = (L, i, j) => saveMeet(mt => { if (mt.opt[L][i][j] == null) return; mt.pick[L][i] = j; mt.att[L][i] = mt.opt[L][i][j]; });
+const suggestedReps = (j, n) => j === 0 ? "8" : j >= n - 2 ? "1" : ["5", "4", "3", "2"][Math.min(j - 1, 3)];
+const setResult = (L, i, v) => saveMeet(mt => { if (mt.att[L][i] != null) mt.res[L][i] = v; });
+const newRow = (w, reps) => ({ id: Math.random().toString(36).slice(2, 10), w, reps, belt: false });
+// After typing: refresh once nobody is typing any more, so the next box never loses focus
+const softDraw = () => setTimeout(() => { const box = $("mdBox"), el = document.activeElement; if (!box || !S.mt || S.meetBusy || (box.contains(el) && el.matches("input,textarea")) || [...box.querySelectorAll("[data-draft]")].some(x => x.value)) return; drawMeet(); }, 350);
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b || !S.mt) return; const a = b.dataset.act, L = S.meetLift, i = +b.dataset.i, j = +b.dataset.j, id = b.dataset.id;
+  try {
+    if (a === "meetLift") { S.meetLift = LIFTS.includes(b.dataset.l) ? b.dataset.l : null; drawMeet(); meetTop(); }
+    else if (a === "meetGo") { S.meetDate = b.dataset.d; drawMeet(); meetTop(); }
+    else if (a === "kitEdit") { S.kitEdit = !S.kitEdit; drawMeet(); }
+    else if (a === "kitDel") { b.disabled = true; await saveKit(k => k.filter(x => x.n !== b.dataset.n)); drawMeet(); }
+    else if (a === "recTog") { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on); await saveMeet(mt => { mt.rec[L][i][j] = on; }); }
+    else if (a === "attPick") { await S.meetQ?.catch(() => {}); if (thisMeet().opt[L][i][j] == null) return toast("Type a weight for " + optName(i, j) + " first"); await pickAttempt(L, i, j); drawMeet(); }
+    else if (a === "attRes") { await S.meetQ?.catch(() => {}); if (thisMeet().att[L][i] == null) return toast("Type the weight first"); const v = b.getAttribute("aria-pressed") === "true" ? null : b.dataset.v === "1";
+      await setResult(L, i, v); drawMeet(); if (v === false && !thisMeet().why[L][i] && !notesFor(L, i).length) askWhy(L, i); }
+    else if (a === "wuAdd") { b.disabled = true; await saveMeet(mt => { if (mt.wu[L].length < 12) mt.wu[L].push(newRow(null, "")); }); drawMeet(); const w = document.querySelectorAll('#mdBox [data-f="w"]'); w[w.length - 1]?.focus(); }
+    else if (a === "wuFill") { b.disabled = true; await saveMeet(mt => { const w = warmups(mt.opt[L][0][0]); if (!mt.wu[L].length) mt.wu[L] = w.map((x, k) => newRow(x, suggestedReps(k, w.length))); }); drawMeet(); }
+    else if (a === "wuDel") { b.disabled = true; await saveMeet(mt => { mt.wu[L] = mt.wu[L].filter(r => r.id !== id); }); drawMeet(); }
+    else if (a === "wuBelt") { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on); await saveMeet(mt => { const r = mt.wu[L].find(x => x.id === id); if (r) r.belt = on; }); }
+    else if (a === "askWhy") askWhy(b.dataset.l, i);
+    else if (a === "whyLater") $("ask").hidden = true;
+  } catch (er) { fail(er); drawMeet(); }
+});
+document.addEventListener("input", e => { const t = e.target; if (t.matches("[data-opt],[data-f=w]")) { const c = t.parentElement.querySelector(".conv"); if (c) c.textContent = otherUnit(toKg(num(t.value))); } });
+document.addEventListener("change", async e => {
+  const t = e.target; if (!S.mt || !$("mdBox")?.contains(t)) return; const L = S.meetLift;
+  const read = () => { if (!t.value.trim()) return null; const v = numN(toKg(num(t.value))); if (v == null) { toast("Type a weight up to 1000 kg"); return undefined; } return v; };
+  try {
+    if (t.matches("[data-kit]")) { const n = t.dataset.kit, on = t.checked; return await saveKit(k => { const x = k.find(y => y.n === n); if (x) x.on = on; return k; }); }
+    if (t.id === "mdDate") { if (t.value) { S.meetDate = t.value; t.blur(); drawMeet(); } return; }
+    if (t.matches("[data-opt]")) { const [i, j] = t.dataset.opt.split(",").map(Number), v = read(); if (v === undefined) return drawMeet(); await saveOpt(L, i, j, v); }
+    else if (t.matches("[data-wu]")) { const id = t.dataset.wu, f = t.dataset.f, v = f === "w" ? read() : t.value.trim().slice(0, 40); if (v === undefined) return drawMeet(); await saveMeet(mt => { const r = mt.wu[L].find(x => x.id === id); if (r) r[f] = v; }); }
+    else if (t.id === "mdNote") { const v = t.value.trim().slice(0, 1000); await saveMeet(mt => { mt.note[L] = v; }); }
+    else if (t.id === "mdName") { const v = t.value.trim().slice(0, 80); await saveMeet(mt => { mt.name = v; }); }
+    else if (t.id === "mdDiv") { const v = t.value.trim().slice(0, 40); await saveMeet(mt => { mt.div = v; }); }
+    else return;
+    softDraw();
+  } catch (er) { fail(er); }
+});
+document.addEventListener("submit", async e => {
+  const f = e.target; if (!S.mt) return;
+  if (f.id === "kitAdd") { e.preventDefault(); const n = $("kitNew").value.trim().slice(0, 40); if (!n) return; if (kitOf(S.plan).some(x => x.n.toLowerCase() === n.toLowerCase())) return toast("That's already on the list"); if (kitOf(S.plan).length >= 60) return toast("That's a full list");
+    f.querySelector("button").disabled = true; try { await saveKit(k => k.some(x => x.n === n) ? k : [...k, { n, on: false }]); drawMeet(); $("kitNew")?.focus(); } catch (er) { fail(er); f.querySelector("button").disabled = false; } }
+  else if (f.dataset.why) { e.preventDefault(); const [L, i] = f.dataset.why.split(","), t = f.querySelector("input").value.trim(), btn = f.querySelector("button"); if (!t) return;
+    btn.disabled = true; try { await saveWhy(L, +i, t, null); drawMeet(); } catch (er) { fail(er); btn.disabled = false; } }
+});
 async function loadBW(athleteId) { const { data } = await sb.from("bodyweights").select("on_date, kg").eq("athlete_id", athleteId).order("on_date").limit(120); return data || []; }
 function bwChart(rows, limit) {
   if (rows.length < 2) return "";
@@ -971,7 +1175,7 @@ function bwCardHTML(rows, wc, mine) {
   const lim = classLimit(wc), last = rows.at(-1), diff = last && lim ? +last.kg - lim : null;
   return `<div class="card"><div class="row sp"><div><div class="small muted" style="font-weight:600">Bodyweight</div><div class="num" style="font-family:var(--cond);font-size:32px;font-weight:800;line-height:1.1">${last ? r1(+last.kg) + " kg" : "–"}</div>
     <div class="small ${diff == null ? "dim" : diff > 0 ? "warn" : "ok"}">${diff == null ? (lim ? "Log your weight to track the cut" : "Add your weight class in My details") : diff > 0 ? r1(diff) + " kg over the " + lim + " kg class" : "Under the " + lim + " kg class by " + r1(-diff) + " kg"}</div></div>
-    ${mine ? `<form id="bwf" class="row" style="gap:6px"><input id="bwIn" inputmode="decimal" placeholder="kg" style="width:84px" aria-label="Today's bodyweight in kg"><button class="btn" style="min-height:50px;padding:0 14px">Log</button></form>` : ""}</div>
+    ${mine ? `<form id="bwf" class="row" style="gap:6px"><input id="bwIn" inputmode="decimal" placeholder="kg" style="width:84px" aria-label="Today's bodyweight in kg"><button class="btn" style="min-height:50px;padding:0 14px;flex:none">Log</button></form>` : ""}</div>
     ${bwChart(rows.slice(-30), lim)}</div>`;
 }
 
@@ -1121,14 +1325,15 @@ document.addEventListener("click", async e => {
     else if (a === "vstep") { const v = vidEl(); if (v) { v.pause(); v.currentTime = Math.max(0, v.currentTime + (+b.dataset.d) / 30); } }
     else if (a === "vpin") { const v = vidEl(); if (!v) return; v.pause(); S.pinT = v.currentTime; pinChip(); document.querySelector("#panel .cform textarea")?.focus(); }
     else if (a === "unpin") { S.pinT = null; pinChip(); }
-    else if (a === "seek") { const v = vidEl(); if (v) { v.currentTime = +b.dataset.t; v.pause(); v.scrollIntoView({ block: "center", behavior: "smooth" }); } }
+    else if (a === "clip") { const i = b.dataset.i; await showClip(i === "prev" ? S.viewer.i - 1 : i === "next" ? S.viewer.i + 1 : +i, { play: true }); }
+    else if (a === "seek") { const i = Math.min(+b.dataset.i || 0, (S.viewer?.clips.length || 1) - 1), v = S.viewer && S.viewer.i !== i ? await showClip(i) : vidEl(); if (v) { if (v.readyState < 1) await new Promise(r => { v.addEventListener("loadedmetadata", r, { once: true }); v.addEventListener("error", r, { once: true }); setTimeout(r, 6000); }); v.currentTime = +b.dataset.t; v.pause(); v.scrollIntoView({ block: "center", behavior: "smooth" }); } }
     else if (a === "vdraw") startDraw();
     else if (a === "dcolor") { if (S.draw) S.draw.color = b.dataset.c; b.parentElement.querySelectorAll("[data-act=dcolor]").forEach(x => x.setAttribute("aria-pressed", x === b)); }
     else if (a === "dundo") { S.draw?.strokes.pop(); S.draw?.redraw(); }
     else if (a === "dcancel") endDraw();
     else if (a === "dsend") { b.disabled = true; b.innerHTML = '<span class="spin"></span>'; await sendDrawing(); }
     else if (a === "vcompare") await compareSheet(b.dataset.id);
-    else if (a === "compareWith") await compareWith(b.dataset.id);
+    else if (a === "compareWith") await compareWith(+b.dataset.i);
     else if (a === "reopenSet") openSet(b.dataset.id);
     else if (a === "cmpPlay") { const A = $("cmpA"), B = $("cmpB"); if (A.paused) { await Promise.all([A.play(), B.play()]); b.textContent = "❚❚ Pause"; } else { A.pause(); B.pause(); b.textContent = "▶︎ Play both"; } }
     else if (a === "cmpRestart") { for (const v of [$("cmpA"), $("cmpB")]) { v.pause(); v.currentTime = 0; } }
@@ -1147,9 +1352,8 @@ document.addEventListener("click", async e => {
     else if (a === "star") { const on = b.dataset.on !== "1"; const { error } = await sb.from("sets").update({ starred: on }).eq("id", b.dataset.id); if (error) throw error; b.dataset.on = on ? "1" : "0"; b.textContent = on ? "★ Starred" : "☆ Star"; b.setAttribute("aria-pressed", on); S.dirty = true; toast(on ? "Starred. This clip won't be cleared" : "Unstarred"); }
     else if (a === "toggleStarred") { S.starredOnly = !S.starredOnly; S.showReviewed = S.starredOnly ? true : S.showReviewed; rReview(); }
     // meet prep
-    else if (a === "meetDay") await meetDay();
-    else if (a === "attRes") await setAttemptResult(b.dataset.l, +b.dataset.i, b.dataset.v === "1");
-    else if (a === "closeMeet") { S.meetDate = null; close(); render(); }
+    else if (a === "meetDay") await meetDay(b.dataset.id);
+    else if (a === "closeMeet") close();
     // programs
     else if (a === "newProg") { open(`<h2 style="margin-top:4px">New program</h2><form id="npf2"><label for="npN">Name</label><input id="npN" placeholder="e.g. Nationals peak" maxlength="80"><label for="npW">Weeks</label><input id="npW" inputmode="numeric" value="4"><label for="npD">Training days per week</label><input id="npD" inputmode="numeric" value="3"><p class="err" id="npE"></p><button class="btn full">Create</button></form>`);
       $("npf2").onsubmit = async ev => { ev.preventDefault(); const name = $("npN").value.trim(), w = Math.min(16, Math.max(1, parseInt($("npW").value, 10) || 4)), dn = Math.min(7, Math.max(1, parseInt($("npD").value, 10) || 3)); if (!name) return $("npE").textContent = "Give it a name.";
@@ -1193,17 +1397,11 @@ document.addEventListener("click", async e => {
     else if (a === "leaveTeam") { if (!confirm("Leave " + S.team.name + "?")) return; const { error } = await sb.from("team_coaches").delete().eq("team_id", S.team.id).eq("coach_id", S.me.id); if (error) throw error; await boot(S.session); }
     else if (a === "delAnn") { const { error } = await sb.from("announcements").delete().eq("id", b.dataset.id); if (error) throw error; b.closest(".ann")?.remove(); }
     else if (a === "dismissAnn") { lsSet("wl-ann-seen", b.dataset.t); $("annBox")?.remove(); }
-    else if (a === "joinCoach") { const code = $("jcCode").value.trim(); if (!code) return; const { data: cd, error } = await sb.rpc("join_as_coach", { code }); if (error) { $("jcErr").textContent = error.message; return; } if (!cd) { $("jcErr").textContent = "That coach code doesn't match a team."; return; } toast("Request sent. The head coach needs to approve you"); await boot(S.session); }
+    else if (a === "joinCoach") { const code = cleanCode($("jcCode").value); if (!code) return; const { data: cd, error } = await sb.rpc("join_as_coach", { code }); if (error) { $("jcErr").textContent = error.message; return; } if (!cd) { $("jcErr").textContent = "That coach code doesn't match a team."; return; } toast("Request sent. The head coach needs to approve you"); await boot(S.session); }
   } catch (er) { fail(er); b.disabled = false; }
 });
 document.addEventListener("change", async e => {
   const t = e.target;
-  if (t.matches("[data-kit]")) { const k = lsGet("wl-kit", {}); k[t.dataset.kit] = t.checked; lsSet("wl-kit", k); }
-  if (t.matches("[data-att]")) { const v = num(t.value), L = t.dataset.att, i = +t.dataset.i;
-    if (i === 0 && $("wu-" + L)) $("wu-" + L).innerHTML = v == null ? "" : wuText(toKg(v));
-    try { await saveMeet(mt => { const arr = (mt.att[L] || [null, null, null]).slice(); arr[i] = v == null ? null : toKg(v); mt.att[L] = arr; }); } catch (er) { fail(er); } }
-  if (t.id === "mdName") { try { await saveMeet(mt => { mt.name = t.value.trim().slice(0, 80); }); } catch (er) { fail(er); } }
-  if (t.id === "mdDate" && t.value) { S.meetDate = t.value; await meetDay(); }
   if (t.id === "logoIn" && t.files[0]) { const f = t.files[0]; if (f.size > 2 * 1048576) return toast("Logo must be under 2 MB");
     if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return toast("Use a PNG, JPG or WebP image");
     try { const path = `${S.team.id}/logo-${Date.now()}.${f.type.split("/")[1].replace("jpeg", "jpg")}`;
@@ -1257,68 +1455,251 @@ document.addEventListener("submit", async e => {
   } catch (er) { $("licE").textContent = "Couldn't reach the server. Try again."; } finally { btn.disabled = false; btn.textContent = "Activate"; }
 });
 
-// ---------- v1.97: plate calculator, rest timer, PR card, Needs you, export ----------
+// ---------- v1.99.3: Plate Math (gym inventory, kg / lb / mixed, reverse, warm-up), max calculator, share picture; v1.97: rest timer, PR card, Needs you, export ----------
 const PL = { kg: [[25, "#d4242c"], [20, "#2563eb"], [15, "#f2c230"], [10, "#16a34a"], [5, "#e4e4e7"], [2.5, "#1a1a1a"], [1.25, "#c9c9cf"], [0.5, "#c9c9cf"]],
   lb: [[45, "#2563eb"], [35, "#f2c230"], [25, "#16a34a"], [10, "#e4e4e7"], [5, "#1a1a1a"], [2.5, "#c9c9cf"]] };
-const barCfg = () => { const c = lsGet("wl-bar", null) || {}; const sys = c.sys === "lb" || c.sys === "kg" ? c.sys : unit(); return { sys, bar: c.bar ?? (sys === "lb" ? 45 : 20), col: c.col ?? (sys === "kg") }; };
-const setBarCfg = c => lsSet("wl-bar", c);
-// Plates for each side, for a total given in kg. Works in the plate system's own unit.
-function loadBar(totalKg, cfg = barCfg()) {
-  if (totalKg == null || !(totalKg > 0)) return null;
-  const sys = cfg.sys, target = sys === "lb" ? Math.round(totalKg * LB * 2) / 2 : totalKg, col = sys === "kg" && cfg.col ? 2.5 : 0;
-  let side = (target - cfg.bar - col * 2) / 2; const want = side; if (side < 0) return { sys, target, bar: cfg.bar, col, plates: [], made: cfg.bar + col * 2, under: true };
-  const plates = []; for (const [w, c] of PL[sys]) while (side >= w - 1e-6) { plates.push({ w, c }); side -= w; }
-  const made = cfg.bar + col * 2 + plates.reduce((a, p) => a + p.w, 0) * 2;
-  return { sys, target, bar: cfg.bar, col, plates, made: Math.round(made * 100) / 100, off: Math.round((target - made) * 100) / 100, want };
+const BARS = { kg: [20, 15, 25], lb: [45, 35, 55] }, LIGHT = ["#f2c230", "#e4e4e7", "#c9c9cf"], MAX_KG = 1000, MAX_PAIRS = 10;
+const inKg = (w, u) => u === "lb" ? w / LB : w;
+// Saved on this phone: plate system, bar, collars, and what the gym has. inv holds pairs per size (missing = plenty, 0 = none); extra holds sizes the person added.
+function barCfg() {
+  const c = lsGet("wl-bar", null) || {}, sys = ["kg", "lb", "mix"].includes(c.sys) ? c.sys : unit(), nums = a => Array.isArray(a) ? a.filter(x => typeof x === "number" && x > 0 && x <= 100) : [];
+  const bars = {}, inv = {}, extra = {};
+  for (const u of ["kg", "lb"]) { const b = nums(c.bars?.[u]).filter(x => BARS[u].includes(x)); bars[u] = b.length ? b : BARS[u].slice(0, 2); inv[u] = c.inv?.[u] && typeof c.inv[u] === "object" ? { ...c.inv[u] } : {}; extra[u] = nums(c.extra?.[u]); }
+  const barU = sys === "mix" ? (c.barU === "lb" ? "lb" : "kg") : sys;
+  return { sys, barU, bar: bars[barU].includes(c.bar) ? c.bar : bars[barU][0], col: c.col ?? true, bars, inv, extra };
 }
-const plH = (w, sys) => { const big = sys === "lb" ? 45 : 25, r = w / big; return r >= 0.55 ? 1 : r >= 0.38 ? 0.84 : r >= 0.2 ? 0.66 : r >= 0.1 ? 0.48 : 0.36; };
-const plW = (w, sys) => { const r = w / (sys === "lb" ? 45 : 25); return r >= 0.38 ? 1 : r >= 0.1 ? 0.62 : 0.42; };
-const fmtP = w => String(+w);
-const groupP = ps => { const g = []; for (const p of ps) { const l = g.at(-1); if (l && l.w === p.w) l.n++; else g.push({ ...p, n: 1 }); } return g; };
+const setBarCfg = c => lsSet("wl-bar", c);
+const gymPlates = (u, c) => PL[u].map(([w, col]) => ({ w, u, c: col })).concat(c.extra[u].map(w => ({ w, u, c: "#52525b", own: true }))).map(p => ({ ...p, kg: inKg(p.w, u), n: Number.isInteger(c.inv[u][p.w]) && c.inv[u][p.w] >= 0 ? Math.min(MAX_PAIRS, c.inv[u][p.w]) : null })).sort((a, b) => b.kg - a.kg);
+const havePlates = c => (c.sys === "mix" ? ["kg", "lb"] : [c.sys]).flatMap(u => gymPlates(u, c)).filter(p => p.n !== 0).sort((a, b) => b.kg - a.kg);
+// Fewest plates that reach `want` per side with the plates there are. Without an exact match: the closest weight below it. tol lets mixed kg and lb plates count as a match when they are this close.
+function pickPlates(want, ps, val, step, tol) {
+  const q = v => Math.round(v / step), N = Math.floor((want + tol) / step + 1e-6), INF = 9999; if (N < 1) return [];
+  const best = new Uint16Array(N + 1).fill(INF), chunks = []; best[0] = 0;
+  for (const p of ps) { const w = q(val(p)); if (w < 1) continue; let left = Math.min(p.n ?? 40, Math.floor(N / w));
+    for (let k = 1; left > 0; k *= 2) { const n = Math.min(k, left), W = n * w, took = new Uint8Array(N + 1); left -= n;
+      for (let s = N; s >= W; s--) if (best[s - W] + n < best[s]) { best[s] = best[s - W] + n; took[s] = 1; }
+      chunks.push({ p, n, W, took }); } }
+  let at = -1; const lo = Math.max(0, Math.ceil((want - tol) / step - 1e-6)), mid = want / step;
+  if (tol) for (let s = lo; s <= N; s++) if (best[s] < INF && (at < 0 || best[s] < best[at] || (best[s] === best[at] && Math.abs(s - mid) < Math.abs(at - mid)))) at = s;
+  if (at < 0) for (let s = Math.min(N, Math.floor(mid + 1e-6)); s >= 0; s--) if (best[s] < INF) { at = s; break; }
+  const out = []; for (let i = chunks.length - 1; i >= 0; i--) { const c = chunks[i]; if (c.took[at]) { for (let k = 0; k < c.n; k++) out.push(c.p); at -= c.W; } }
+  return out.sort((a, b) => b.kg - a.kg);
+}
+// Plates for each side, for a total given in kg. Works in the plate system's own unit (mixed works in kg).
+function loadBar(totalKg, cfg = barCfg()) {
+  if (totalKg == null || !(totalKg > 0) || totalKg > MAX_KG) return null;
+  const sys = cfg.sys, u = sys === "lb" ? "lb" : "kg", target = u === "lb" ? Math.round(totalKg * LB * 2) / 2 : totalKg, col = sys === "kg" && cfg.col ? 2.5 : 0;
+  const bar = cfg.barU === u ? cfg.bar : inKg(cfg.bar, "lb"), val = p => p.u === u ? p.w : p.kg, side = (target - bar - col * 2) / 2, base = { sys, u, target, bar: cfg.bar, barU: cfg.barU, barW: bar, col };
+  if (side < 0) return { ...base, plates: [], made: Math.round((bar + col * 2) * 100) / 100, under: side < -0.01 };
+  const ps = havePlates(cfg); let plates = [], left = side;
+  if (sys !== "mix") for (const p of ps) for (let k = 0; left >= p.w - 1e-6 && k < (p.n ?? 999); k++) { plates.push(p); left -= p.w; }
+  if (sys === "mix") plates = pickPlates(side, ps, val, 0.01, 0.25);
+  else if (left > 1e-6) { const alt = pickPlates(side, ps, val, 0.05, 0), sum = a => a.reduce((x, p) => x + p.w, 0); if (sum(alt) > sum(plates) + 1e-6) plates = alt; }
+  const made = Math.round((bar + col * 2 + plates.reduce((a, p) => a + val(p), 0) * 2) * 100) / 100, off = Math.round((target - made) * 100) / 100;
+  return { ...base, plates, made, off };
+}
+const plR = p => p.w / (p.u === "lb" ? 45 : 25);
+const plH = p => { const r = plR(p); return r >= 0.78 ? 1 : r >= 0.56 ? 0.86 : r >= 0.38 ? 0.7 : r >= 0.2 ? 0.54 : r >= 0.1 ? 0.42 : 0.32; };
+const plW = p => { const r = plR(p); return r >= 0.38 ? 1 : r >= 0.1 ? 0.68 : 0.48; };
+const fmtP = w => String(Math.round(w * 100) / 100);
+const plName = (p, sys) => fmtP(p.w) + (sys === "mix" ? " " + p.u : "");
+const groupP = ps => { const g = []; for (const p of ps) { const l = g.at(-1); if (l && l.w === p.w && l.u === p.u) l.n++; else g.push({ ...p, n: 1 }); } return g; };
+const dotCSS = c => `background:${c}${c === "#1a1a1a" ? ";border:1px solid #55555e" : ""}`;
 // One sleeve of the bar, inside plate next to the collar stop. mirror draws the left side.
 function sleeveSVG(r, x0, H, pw, dir, lab) {
   let s = "", x = x0; const cy = H / 2, gap = 2;
   const put = (w, h, fill, extra = "") => { const xx = dir > 0 ? x : x - w; s += `<rect x="${xx.toFixed(1)}" y="${(cy - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(5, w / 3).toFixed(1)}" fill="${fill}" ${extra}/>`; const mid = xx + w / 2; x += dir * (w + gap); return mid; };
   put(pw * 0.5, H * 0.26, "#a1a1aa");
-  for (const p of r.plates) { const w = pw * plW(p.w, r.sys), h = H * 0.9 * plH(p.w, r.sys), dark = p.c === "#1a1a1a";
+  for (const p of r.plates) { const w = pw * plW(p), h = H * 0.9 * plH(p), dark = p.c === "#1a1a1a";
     const mid = put(w, h, p.c, dark ? 'stroke="#4a4a52"' : "");
-    if (lab && w >= pw * 0.6) s += `<text x="${mid.toFixed(1)}" y="${(cy + 4.5).toFixed(1)}" text-anchor="middle" font-size="${Math.round(pw * 0.48)}" font-weight="800" fill="${["#f2c230", "#e4e4e7", "#c9c9cf"].includes(p.c) ? "#0b0b0c" : "#fff"}">${fmtP(p.w)}</text>`; }
+    if (lab && w >= pw * 0.6) s += `<text x="${mid.toFixed(1)}" y="${(cy + 4.5).toFixed(1)}" text-anchor="middle" font-size="${Math.round(pw * 0.48)}" font-weight="800" fill="${LIGHT.includes(p.c) ? "#0b0b0c" : "#fff"}">${fmtP(p.w)}</text>`; }
   if (r.col) { put(pw * 0.6, H * 0.34, "#d1d1d6"); }
   return s;
 }
 function barSVG(r, { w = 340, h = 150, both = false, lab = true } = {}) {
-  const pw = both ? w / 24 : Math.min(28, w / 12), cy = h / 2;
+  const room = both ? w * 0.34 : w * 0.86, need = r.plates.reduce((a, p) => a + plW(p), 1.1), pw = Math.min(both ? w / 24 : Math.min(28, w / 12), (room - (r.plates.length + 2) * 2) / need), cy = h / 2;
   let s = `<svg viewBox="0 0 ${w} ${h}" width="100%" style="display:block" aria-hidden="true"><rect x="0" y="${cy - 5}" width="${w}" height="10" rx="3" fill="#8a8a93"/><rect x="0" y="${cy - 5}" width="${w}" height="3" fill="#b5b5bd"/>`;
   if (both) { s += `<rect x="${w * 0.4}" y="${cy - 9}" width="${w * 0.2}" height="18" rx="4" fill="#6b6b73"/>`; s += sleeveSVG(r, w * 0.36, h, pw, -1, lab) + sleeveSVG(r, w * 0.64, h, pw, 1, lab); }
   else s += sleeveSVG(r, w * 0.12, h, pw, 1, lab);
   return s + "</svg>";
 }
-const perSideText = r => r.plates.length ? r.plates.map(p => fmtP(p.w)).join(" · ") : "Just the bar";
-function plateBodyHTML(r) {
-  if (!r) return `<p class="small muted">Type a weight to see how to load it.</p>`;
-  const u = r.sys;
-  return `<div class="pbar">${barSVG(r)}</div>
-    ${r.under ? `<p class="small warn" style="margin:8px 0 0">That's less than the bar${r.col ? " and collars" : ""} (${fmtP(r.made)} ${u}).</p>` : r.off ? `<p class="small warn" style="margin:8px 0 0">Can't make ${fmtP(r.target)} ${u} exactly. Closest is ${fmtP(r.made)} ${u}.</p>` : ""}
-    <div class="phd">Each side, inside to out</div>
-    <div class="pchips">${r.plates.length ? groupP(r.plates).map(p => `<span class="pchip"><i style="background:${p.c}${p.c === "#1a1a1a" ? ";border:1px solid #555" : ""}"></i>${fmtP(p.w)} × ${p.n}</span>`).join("") : `<span class="small muted">No plates. Just the bar.</span>`}${r.col ? `<span class="pchip"><i style="background:#d1d1d6"></i>Collar 2.5</span>` : ""}</div>
-    <div class="phd">Setup</div>
-    <div class="pchips">${(u === "kg" ? [20, 15] : [45, 35]).map(v => `<button type="button" class="pseg" data-act="pcBar" data-v="${v}" aria-pressed="${r.bar === v}">Bar ${v} ${u}</button>`).join("")}
-      ${u === "kg" ? `<button type="button" class="pseg" data-act="pcCol" aria-pressed="${!!r.col}">${r.col ? "Collars 2.5 kg" : "No collars"}</button>` : ""}
-      <button type="button" class="pseg" data-act="pcSys" data-v="kg" aria-pressed="${u === "kg"}">kg plates</button><button type="button" class="pseg" data-act="pcSys" data-v="lb" aria-pressed="${u === "lb"}">lb plates</button></div>
-    <div class="row sp small" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span class="muted">Bar ${fmtP(r.bar)}${r.col ? " + collars " + fmtP(r.col * 2) : ""} + plates ${fmtP(Math.max(0, r.made - r.bar - r.col * 2))}</span><b>= ${fmtP(r.made)} ${u}</b></div>`;
+// The big one-sided bar on the Plate Math tab: plates numbered in loading order.
+function bigBarSVG(r) {
+  const H = 300, cy = 150, steel = `fill="url(#stl)"`; let x = 52, n = 0;
+  const wide = r.plates.reduce((a, p) => a + 26 * plW(p) + 3, 0), k = Math.min(1, 232 / (wide || 1));
+  let s = `<svg viewBox="0 0 340 ${H}" width="100%" style="display:block" role="img" aria-label="One side of the bar: ${esc(perSideText(r))}"><defs><linearGradient id="stl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d4d4d8"/><stop offset=".45" stop-color="#a1a1aa"/><stop offset="1" stop-color="#63636b"/></linearGradient></defs>
+    <rect x="0" y="${cy - 9}" width="26" height="18" ${steel}/><rect x="48" y="${cy - 14}" width="276" height="28" rx="4" ${steel}/><rect x="24" y="${cy - 21}" width="26" height="42" rx="4" ${steel}/><text x="37" y="${cy + 5}" text-anchor="middle" font-size="13" font-weight="800" fill="#0b0b0c">${fmtP(r.bar)}</text>`;
+  for (const p of r.plates) { const w = 26 * plW(p) * k, h = 284 * plH(p), ink = LIGHT.includes(p.c) ? "#0b0b0c" : "#fff", mid = (x + w / 2).toFixed(1), t = fmtP(p.w), fs = Math.min(14, w * 1.5 / Math.max(2, t.length)); n++;
+    s += `<rect x="${x.toFixed(1)}" y="${(cy - h / 2).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${Math.min(5, w / 3).toFixed(1)}" fill="${p.c}" stroke="${p.c === "#1a1a1a" ? "#55555e" : "rgba(255,255,255,.16)"}"/>`;
+    if (w >= 9) s += `<text x="${mid}" y="${cy + 5}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="800" fill="${ink}">${t}</text><text x="${mid}" y="${(cy - h / 2 + 15).toFixed(1)}" text-anchor="middle" font-size="${Math.min(10, w * 0.6).toFixed(1)}" font-weight="800" fill="${ink}" opacity=".85">${n}</text>${r.sys === "mix" ? `<text x="${mid}" y="${(cy + h / 2 - 8).toFixed(1)}" text-anchor="middle" font-size="${Math.min(9, w * 0.5).toFixed(1)}" font-weight="700" fill="${ink}" opacity=".85">${p.u}</text>` : ""}`;
+    x += w + 3 * k; }
+  if (r.col) s += `<rect x="${x + 1}" y="${cy - 26}" width="20" height="52" rx="5" fill="#d1d1d6"/><rect x="${x + 23}" y="${cy - 26}" width="14" height="52" rx="5" fill="#a1a1aa"/><rect x="${x + 14}" y="${cy - 42}" width="6" height="17" rx="2" fill="#a1a1aa"/><rect x="${x + 2}" y="${cy - 45}" width="30" height="6" rx="3" fill="#d1d1d6"/>`;
+  else if (r.plates.length) s += `<path d="M${x + 2} ${cy - 20}v40M${x + 7} ${cy - 20}v40M${x + 12} ${cy - 20}v40" stroke="#8a8a93" stroke-width="3" stroke-linecap="round"/>`;
+  return s + "</svg>";
 }
-const miniPlateHTML = r => !r ? "" : `<button type="button" class="pmini" data-act="pcToggle"><span class="pmb">${barSVG(r, { w: 150, h: 40, lab: false })}</span><span style="flex:1;min-width:0;text-align:left"><b>${perSideText(r)}</b><br><span class="small muted">each side${r.off ? " · closest " + fmtP(r.made) + " " + r.sys : ""}</span></span><span class="dim">${S.pcOpen ? "⌃" : "›"}</span></button>`;
+const perSideText = r => r.plates.length ? r.plates.map(p => plName(p, r.sys)).join(" · ") : "Just the bar";
+const warnHTML = r => r.under ? `<p class="small warn" style="margin:8px 0 0">That's less than the bar${r.col ? " and collars" : ""} (${fmtP(r.made)} ${r.u}).</p>`
+  : !r.off ? "" : r.sys === "mix" && Math.abs(r.off) <= 0.51 ? `<p class="small muted" style="margin:8px 0 0">With kg and lb plates together it comes to ${fmtP(r.made)} kg.</p>`
+  : `<p class="small warn" style="margin:8px 0 0">You can't make ${fmtP(r.target)} ${r.u} with your gym's plates. The closest under it is ${fmtP(r.made)} ${r.u}.</p>`;
+const sumText = r => `Bar ${fmtP(r.bar)}${r.barU !== r.u ? " " + r.barU : ""}${r.col ? " + collars " + fmtP(r.col * 2) : ""} + plates ${fmtP(Math.max(0, r.made - r.barW - r.col * 2))}`;
+const barBtns = c => (c.sys === "mix" ? ["kg", "lb"] : [c.sys]).flatMap(u => c.bars[u].map(v => `<button type="button" class="pseg" data-act="pcBar" data-v="${v}" data-u="${u}" aria-pressed="${c.bar === v && c.barU === u}">Bar ${v} ${u}</button>`)).join("");
+function plateBodyHTML(r) {
+  if (!r) return `<p class="small muted">Type a weight up to ${MAX_KG} kg to see how to load it.</p>`;
+  const c = barCfg();
+  return `<div class="pbar">${barSVG(r)}</div>${warnHTML(r)}
+    <div class="phd">Each side, inside to out</div>
+    <div class="pchips">${r.plates.length ? groupP(r.plates).map(p => `<span class="pchip"><i style="${dotCSS(p.c)}"></i>${plName(p, r.sys)} × ${p.n}</span>`).join("") : `<span class="small muted">No plates. Just the bar.</span>`}${r.col ? `<span class="pchip"><i style="background:#d1d1d6"></i>Collar 2.5</span>` : ""}</div>
+    <div class="phd">Setup</div>
+    <div class="pchips">${barBtns(c)}
+      ${c.sys === "kg" ? `<button type="button" class="pseg" data-act="pcCol" aria-pressed="${!!c.col}">Competition collars</button>` : ""}
+      ${[["kg", "kg plates"], ["lb", "lb plates"], ["mix", "Mixed"]].map(([k, l]) => `<button type="button" class="pseg" data-act="pcSys" data-v="${k}" aria-pressed="${c.sys === k}">${l}</button>`).join("")}</div>
+    <div class="row sp small" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><span class="muted">${sumText(r)}</span><b>= ${fmtP(r.made)} ${r.u}</b></div>`;
+}
+const miniPlateHTML = r => !r ? "" : `<button type="button" class="pmini" data-act="pcToggle"><span class="pmb">${barSVG(r, { w: 150, h: 40, lab: false })}</span><span style="flex:1;min-width:0;text-align:left"><b>${perSideText(r)}</b><br><span class="small muted">each side${r.off ? " · closest " + fmtP(r.made) + " " + r.u : ""}</span></span><span class="dim">${S.pcOpen ? "⌃" : "›"}</span></button>`;
 function updateLogPlates() {
   const el = $("lPlate"); if (!el) return; const v = num($("lW")?.value), r = v == null ? null : loadBar(toKg(v));
   el.innerHTML = miniPlateHTML(r) + (S.pcOpen && r ? `<div class="pfull">${plateBodyHTML(r)}</div>` : "");
 }
-function plateSheet(w) {
-  S.pcKg = w ?? S.pcKg ?? null;
-  open(`<h2 style="margin-top:4px">Load the bar</h2><label for="pcW">Weight (${unit()})</label><input id="pcW" inputmode="decimal" placeholder="${unit() === "lb" ? "465" : "210"}" value="${S.pcKg != null ? fromKg(S.pcKg) : ""}"><div class="small dim" id="pcConv" style="margin-top:4px;min-height:18px"></div><div id="pcBody" style="margin-top:8px"></div><button class="btn full" style="margin-top:14px" data-act="closeSheet">Done</button>`);
-  const upd = () => { const v = num($("pcW").value); S.pcKg = v == null ? null : toKg(v); $("pcConv").textContent = v == null ? "" : unit() === "lb" ? "= " + kg(S.pcKg) : "= " + lb(v); $("pcBody").innerHTML = plateBodyHTML(loadBar(S.pcKg)); };
-  $("pcW").oninput = upd; upd();
+
+// The Plate Math tab. Weights are typed in lb with lb plates, kg with kg plates, and in the person's own unit with mixed plates.
+const pmUnit = () => { const s = barCfg().sys; return s === "mix" ? unit() : s; };
+const pmShow = v => v == null ? "" : pmUnit() === "lb" ? r1(v * LB) : fmtP(v);
+const pmKg = v => v == null ? null : pmUnit() === "lb" ? v / LB : v;
+const segHTML = (act, opts, cur, key = "v") => `<div class="seg" style="margin:0">${opts.map(([k, l]) => `<button type="button" data-act="${act}" data-${key}="${k}" aria-pressed="${k === cur}">${l}</button>`).join("")}</div>`;
+function rPlates() {
+  const c = barCfg(), mode = S.pmMode || "load", mx = S.mx = S.mx || { w: "", r: "", rpe: 8 };
+  $("cv").innerHTML = `<div class="row sp"><h1 style="margin:4px 0 10px">Plate Math</h1><button class="tb" data-act="gymPlates">My gym's plates</button></div>
+    ${segHTML("pmMode", [["load", "Load"], ["rev", "Reverse"], ["warm", "Warm-up"]], mode)}
+    <div class="pbar" id="pmBar" style="margin-top:12px;padding:10px 0"></div>
+    <div style="margin-top:12px">${segHTML("pcSys", [["kg", "kg"], ["lb", "lb"], ["mix", "Mixed"]], c.sys)}</div>
+    ${c.sys === "kg" ? `<button type="button" class="swrow" role="switch" aria-checked="${!!c.col}" data-act="pcCol"><span><b>Competition collars</b><br><span class="small muted">${c.col ? "2.5 kg each side, counted in the total" : "Clips or nothing, counted as 0 kg"}</span></span><i class="swi"></i></button>` : ""}
+    ${mode === "rev" ? "" : `<div class="pmin"><button type="button" class="stp" data-act="pmStep" data-d="-1" aria-label="Less weight">−</button><label class="pmbox" for="pmW" style="margin:0"><span class="pmline"><input id="pmW" inputmode="decimal" autocomplete="off" placeholder="0" value="${pmShow(S.pcKg)}" aria-label="Weight in ${pmUnit()}"><span>${pmUnit()}</span></span><span class="small muted" id="pmConv"></span></label><button type="button" class="stp" data-act="pmStep" data-d="1" aria-label="More weight">+</button></div>`}
+    <div id="pmOut"></div>
+    <div class="pchips" style="margin-top:12px">${barBtns(c)}</div>
+    <h2>Max calculator</h2>
+    <div class="card"><div class="grid2"><div><label for="mxW" style="margin-top:0">Weight (${unit()})</label><input id="mxW" inputmode="decimal" autocomplete="off" value="${esc(mx.w)}" placeholder="${unit() === "lb" ? "440" : "200"}"></div><div><label for="mxR" style="margin-top:0">Reps</label><input id="mxR" inputmode="numeric" autocomplete="off" value="${esc(mx.r)}" placeholder="5"></div></div>
+      <label>RPE</label><div class="chips" id="mxRpe">${RPES.map(r => `<button type="button" class="chip" data-act="mxRpe" data-r="${r}" aria-pressed="${r === mx.rpe}">${r}</button>`).join("")}</div></div>
+    <div id="mxOut"></div>`;
+  drawPlates(); drawMax();
 }
-const redrawPlates = () => { if ($("pcBody")) { $("pcBody").innerHTML = plateBodyHTML(loadBar(S.pcKg)); } updateLogPlates(); };
+function drawPlates() {
+  const el = $("pmOut"); if (!el) return; const c = barCfg(), mode = S.pmMode || "load";
+  if (mode === "rev") return drawReverse(c);
+  $("pmW").style.width = Math.max(1, Math.min(7, $("pmW").value.length)) + 0.4 + "ch"; // the box is as wide as the number
+  const r = loadBar(S.pcKg, c), typed = S.pcKg != null && S.pcKg > 0;
+  $("pmBar").innerHTML = bigBarSVG(r || { ...loadBar(0.01, c), plates: [], col: 0 });
+  $("pmConv").textContent = !typed ? "Tap and type a weight" : pmUnit() === "lb" ? kg(S.pcKg) : lb(S.pcKg);
+  if (!r) { el.innerHTML = typed ? `<p class="small warn">Type a weight up to ${MAX_KG} kg.</p>` : ""; return; }
+  if (mode === "warm") { el.innerHTML = warmHTML(r, c); return; }
+  el.innerHTML = `${warnHTML(r)}<div class="card" style="margin-top:14px"><b>Each side, in this order</b>
+      ${r.plates.length ? groupP(r.plates).map((p, i) => ordRow(i + 1, p.c, `${fmtP(p.w)} ${p.u}`, p.n)).join("") : `<p class="small muted" style="margin:8px 0 0">No plates. Just the bar.</p>`}
+      ${r.col ? ordRow(groupP(r.plates).length + 1, "#d1d1d6", "Collar 2.5 kg", 1) : ""}
+      <div class="row sp small" style="border-top:1px solid var(--line);margin-top:6px;padding-top:10px"><span class="muted">${sumText(r)}</span><b>= ${fmtP(r.made)} ${r.u}</b></div></div>
+    <button class="btn full" style="margin-top:12px" data-act="shareBar">📸 Share this bar</button>`;
+}
+const ordRow = (i, c, t, n) => `<div class="ord"><span class="n">${i}</span><i style="${dotCSS(c)}"></i><b style="flex:1">${t}</b><span class="cnt">× ${n}</span></div>`;
+// Reverse: tap the plates that are on the bar, see the total
+function revBar(c) {
+  const u = c.sys === "lb" ? "lb" : "kg", col = c.sys === "kg" && c.col ? 2.5 : 0, barW = c.barU === u ? c.bar : inKg(c.bar, "lb"), plates = S.rev = (S.rev || []).filter(p => c.sys === "mix" || p.u === c.sys);
+  const made = Math.round((barW + col * 2 + plates.reduce((a, p) => a + (p.u === u ? p.w : p.kg), 0) * 2) * 100) / 100;
+  return { sys: c.sys, u, bar: c.bar, barU: c.barU, barW, col, plates, made, target: made, off: 0 };
+}
+function drawReverse(c) {
+  const r = revBar(c), k = inKg(r.made, r.u); $("pmBar").innerHTML = bigBarSVG(r);
+  $("pmOut").innerHTML = `<div class="hero" style="margin-top:12px;text-align:center;padding:16px"><div class="small muted" style="font-weight:600">On the bar</div><div class="big" style="font-size:56px;margin-top:4px">${fmtP(r.made)} <span style="font-size:22px">${r.u}</span></div><div class="muted small">${r.u === "lb" ? kg(k) : lb(k)}</div></div>
+    <div class="phd">Tap the plates on one side, inside to out</div>
+    <div class="pchips">${havePlates(c).map(p => `<button type="button" class="pchip" data-act="revAdd" data-w="${p.w}" data-u="${p.u}"><i style="${dotCSS(p.c)}"></i>${fmtP(p.w)} ${p.u}</button>`).join("")}</div>
+    <div class="grid2" style="margin-top:12px"><button class="btn ghost" data-act="revUndo" ${r.plates.length ? "" : "disabled"}>Undo last</button><button class="btn ghost" data-act="revClear" ${r.plates.length ? "" : "disabled"}>Clear</button></div>
+    ${r.plates.length ? `<button class="btn full" style="margin-top:12px" data-act="shareBar">📸 Share this bar</button>` : ""}`;
+}
+function warmHTML(r, c) {
+  const step = r.u === "lb" ? 5 : 2.5, rows = [], tot = r.made;
+  for (const [f, reps] of [[0, 10], [0.4, 5], [0.55, 4], [0.7, 3], [0.8, 2], [0.88, 1], [0.94, 1]]) { const w = f ? Math.round(tot * f / step) * step : r.barW, x = loadBar(inKg(w, r.u), c.col && !f ? { ...c, col: false } : c); if (x && !x.under && x.made < tot && (!rows.length || x.made > rows.at(-1).x.made)) rows.push({ x, reps }); }
+  return `<div class="card" style="margin-top:14px"><b>Warm-up to ${fmtP(r.made)} ${r.u}</b>${rows.concat([{ x: r, reps: 0 }]).map(({ x, reps }, i) => `<button type="button" class="ord" data-act="pmLoad" data-kg="${inKg(x.made, x.u)}"><span class="n">${i + 1}</span><span class="cnt" style="width:92px;text-align:left">${fmtP(x.made)} ${x.u}</span><span class="small muted" style="flex:1;text-align:left">${perSideText(x)}</span><span class="small" style="font-weight:700">${reps ? "× " + reps : "Top set"}</span></button>`).join("")}</div><p class="small dim">A starting point. Tap a weight to see it on the bar.</p>`;
+}
+function drawMax() {
+  const el = $("mxOut"); if (!el) return; const m = S.mx, w = num(m.w), reps = parseInt(m.r, 10), k = w > 0 && reps > 0 ? e1rm(toKg(w), reps, m.rpe) : null, u = unit();
+  if (!k) { el.innerHTML = w > 0 && reps > 0 ? `<p class="small warn">That's too many reps for a good estimate. Use a set closer to your max.</p>` : ""; return; }
+  const step = u === "lb" ? 5 : 2.5, e = u === "lb" ? k * LB : k;
+  el.innerHTML = `<div class="hero" style="margin-top:12px;text-align:center"><div class="small muted" style="font-weight:600">Estimated max</div><div class="big" style="margin-top:6px">${r1(e)} <span style="font-size:24px">${u}</span></div><div class="muted">${u === "lb" ? kg(k) : lb(k)}</div></div>
+    <div class="phd">Tap one to load it on the bar</div><div class="grid3">${[95, 90, 85, 80, 75, 70].map(p => { const v = Math.round(e * p / 100 / step) * step; const k0 = inKg(v, u), sys = barCfg().sys, load = sys === "lb" ? Math.round(k0 * LB / 5) * 5 / LB : sys === "kg" ? Math.round(k0 / 2.5) * 2.5 : k0; return `<button type="button" class="stat" style="text-align:left" data-act="pmLoad" data-kg="${load}"><div class="l">${p}%</div><div class="v">${r1(v)} ${u}</div></button>`; }).join("")}</div>`;
+}
+// My gym's plates
+function gymSheet(u = S.gymU || (barCfg().sys === "lb" ? "lb" : "kg")) {
+  S.gymU = u; const c = barCfg(), top = $("sheet").hidden ? 0 : $("panel").scrollTop;
+  open(`<h2 style="margin-top:4px">My gym's plates</h2><p class="small muted" style="margin:-4px 0 12px">Set how many pairs your gym has. Plate Math only uses these.</p>
+    ${segHTML("gymU", [["kg", "kg plates"], ["lb", "lb plates"]], u, "u")}
+    <div class="card" style="margin-top:12px;padding:4px 14px">${gymPlates(u, c).map(p => `<div class="ord" style="${p.n === 0 ? "opacity:.55" : ""}"><i style="${dotCSS(p.c)}"></i><b style="flex:1">${fmtP(p.w)} ${u}${p.own ? ` <button type="button" class="link small" style="min-height:0;padding:4px" data-act="gymDel" data-w="${p.w}">Remove</button>` : ""}</b><button type="button" class="stp s" data-act="gymN" data-w="${p.w}" data-d="-1" aria-label="Fewer ${fmtP(p.w)} ${u} plates" ${p.n === 0 ? "disabled" : ""}>−</button><span class="gn">${p.n == null ? "Plenty" : p.n ? p.n + (p.n > 1 ? " pairs" : " pair") : "None"}</span><button type="button" class="stp s" data-act="gymN" data-w="${p.w}" data-d="1" aria-label="More ${fmtP(p.w)} ${u} plates" ${p.n == null ? "disabled" : ""}>+</button></div>`).join("")}</div>
+    <form id="gymAdd" class="row" style="gap:8px;margin-top:12px"><input id="gymW" inputmode="decimal" placeholder="Another size in ${u}" aria-label="Another plate size in ${u}"><button class="btn" style="flex:none">Add</button></form>
+    <div class="phd">Bars at your gym</div><div class="pchips">${BARS[u].map(v => `<button type="button" class="pseg" data-act="gymBar" data-v="${v}" aria-pressed="${c.bars[u].includes(v)}">${v} ${u}</button>`).join("")}</div>
+    <p class="small dim">Saved on this phone.</p><button class="btn full" data-act="closeSheet">Done</button>`);
+  $("panel").scrollTop = top;
+  $("gymAdd").onsubmit = e => { e.preventDefault(); const w = num($("gymW").value), k = barCfg(); if (!(w > 0 && w <= 100) || Math.abs(w * 20 - Math.round(w * 20)) > 1e-6) return toast("Enter a plate size, like 12.5"); if (gymPlates(u, k).some(p => p.w === w)) return toast("That size is already on the list"); if (k.extra[u].length >= 8) return toast("That's enough extra sizes");
+    k.extra[u] = [...k.extra[u], w]; setBarCfg(k); gymSheet(u); redrawPlates(); };
+}
+const redrawPlates = () => { if ($("pmOut")) rPlates(); updateLogPlates(); };
+
+// Pictures for socials, drawn on a 1080x1920 canvas
+function storyCanvas() {
+  const c = document.createElement("canvas"); c.width = 1080; c.height = 1920; const g = c.getContext("2d");
+  const bg = g.createRadialGradient(540, 340, 40, 540, 340, 1300); bg.addColorStop(0, "#2a2a33"); bg.addColorStop(0.45, "#121216"); bg.addColorStop(1, "#08080a"); g.fillStyle = bg; g.fillRect(0, 0, 1080, 1920);
+  return { c, g };
+}
+const FNT = (wt, px) => `${wt} ${px}px Inter, system-ui, -apple-system, "Segoe UI", sans-serif`;
+const svgImage = (svg, w, h) => new Promise(res => { const img = new Image(); img.onload = () => res(img); img.onerror = () => res(null); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg.replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" font-family="Inter, system-ui, sans-serif" `).replace('width="100%" style="display:block"', `width="${w}" height="${h}"`)); });
+async function barCard(r) {
+  try { await document.fonts?.ready; } catch (e) {}
+  const { c, g } = storyCanvas(), rr = (x, y, w, h, k) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, k) : g.rect(x, y, w, h); };
+  const ctr = (t, y, font, col = "#fafafa", ls = 0) => { g.font = font; g.fillStyle = col; g.textAlign = "center"; try { g.letterSpacing = ls + "px"; } catch (e) {} g.fillText(t, 540, y, 960); try { g.letterSpacing = "0px"; } catch (e) {} };
+  ctr("LOADED ON THE BAR", 290, FNT(700, 32), "#a1a1aa", 10);
+  const big = fmtP(r.made), k = inKg(r.made, r.u); let fs = 300; g.font = FNT(800, fs); while (g.measureText(big).width > 740) { fs -= 10; g.font = FNT(800, fs); }
+  const bw = g.measureText(big).width; g.font = FNT(800, 96); const uw = g.measureText(r.u).width, x0 = 540 - (bw + 14 + uw) / 2;
+  g.textAlign = "left"; g.fillStyle = "#fafafa"; g.font = FNT(800, fs); g.fillText(big, x0, 570); g.fillStyle = "#a1a1aa"; g.font = FNT(800, 96); g.fillText(r.u, x0 + bw + 14, 570);
+  ctr(r.u === "lb" ? kg(k) : lb(k), 660, FNT(600, 48), "#a1a1aa");
+  g.fillStyle = "rgba(255,255,255,.04)"; g.strokeStyle = "rgba(255,255,255,.08)"; g.lineWidth = 2; rr(90, 720, 900, 700, 48); g.fill(); g.stroke();
+  const img = await svgImage(bigBarSVG(r), 748, 660); if (img) g.drawImage(img, 166, 740, 748, 660);
+  ctr(`Each side: ${groupP(r.plates).map(p => `${p.n} × ${plName(p, r.sys)}`).join(", ") || "just the bar"}${r.col ? ", collar" : ""}`, 1494, FNT(700, 34), "#d4d4d8");
+  ctr(S.me.full_name || "", 1610, FNT(800, 60)); const d = today();
+  ctr([S.membership?.teams?.name || S.team?.name, fmtD(d) + " " + d.slice(0, 4)].filter(Boolean).join(" · "), 1670, FNT(400, 34), "#a1a1aa");
+  footerLogo(g, rr); return new Promise(res => c.toBlob(res, "image/png"));
+}
+function footerLogo(g, rr) {
+  const lw = 108, lx = 540 - (lw + 18 + 210) / 2; g.strokeStyle = "#3a3a42"; g.fillStyle = "#0b0b0c"; g.lineWidth = 2; rr(lx, 1770, lw, 40, 20); g.fill(); g.stroke(); g.fillStyle = "#fff"; for (const k of [0, 1, 2]) { g.beginPath(); g.arc(lx + 26 + k * 28, 1790, 10, 0, 7); g.fill(); }
+  g.textAlign = "left"; g.font = FNT(800, 44); g.fillStyle = "#fafafa"; g.fillText("WhiteLight", lx + lw + 18, 1806);
+}
+async function shareImage(blob, name) {
+  if (!blob) throw new Error("Couldn't make the picture"); const file = new File([blob], name, { type: "image/png" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  const url = URL.createObjectURL(blob);
+  open(`<h2 style="margin-top:4px">Your picture</h2><img src="${url}" alt="Picture to share" style="width:100%;border-radius:16px;border:1px solid var(--line)"><a class="btn full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:12px" href="${url}" download="${esc(name)}">Save image</a><p class="small dim" style="text-align:center">On iPhone, press and hold the picture and choose Save to Photos.</p>`);
+}
+document.addEventListener("input", e => { const t = e.target; if (t.id === "pmW") { const v = num(t.value); S.pcKg = v == null || v < 0 ? null : pmKg(v); drawPlates(); } else if (t.id === "mxW" || t.id === "mxR") { S.mx[t.id === "mxW" ? "w" : "r"] = t.value; drawMax(); } });
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b) return; const a = b.dataset.act;
+  try {
+    if (a === "pmMode") { S.pmMode = b.dataset.v; rPlates(); }
+    else if (a === "pmStep") { const st = pmUnit() === "lb" ? 5 : 2.5, d = +b.dataset.d, c = barCfg(), r0 = loadBar(0.01, c), cur = S.pcKg ? (pmUnit() === "lb" ? S.pcKg * LB : S.pcKg) : null;
+      const v = cur == null ? (pmUnit() === "lb" ? inKg(r0.made, r0.u) * LB : inKg(r0.made, r0.u)) : d > 0 ? (Math.floor(cur / st + 1e-3) + 1) * st : (Math.ceil(cur / st - 1e-3) - 1) * st; S.pcKg = pmKg(Math.max(0, Math.min(v, pmUnit() === "lb" ? 2200 : MAX_KG))); $("pmW").value = pmShow(S.pcKg); drawPlates(); }
+    else if (a === "pmLoad") { S.pcKg = +b.dataset.kg; S.pmMode = "load"; rPlates(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    else if (a === "mxRpe") { S.mx.rpe = +b.dataset.r; b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); drawMax(); }
+    else if (a === "revAdd") { const c = barCfg(), p = havePlates(c).find(x => x.w === +b.dataset.w && x.u === b.dataset.u); if (!p) return; S.rev = S.rev || [];
+      if (p.n != null && S.rev.filter(x => x.w === p.w && x.u === p.u).length >= p.n) return toast(`Your gym has ${p.n} ${p.n > 1 ? "pairs" : "pair"} of those`); if (S.rev.length >= 25) return toast("That's a full bar"); S.rev.push(p); drawPlates(); }
+    else if (a === "revUndo") { S.rev?.pop(); drawPlates(); }
+    else if (a === "revClear") { S.rev = []; drawPlates(); }
+    else if (a === "gymPlates") gymSheet();
+    else if (a === "gymU") gymSheet(b.dataset.u);
+    else if (a === "gymN" || a === "gymDel" || a === "gymBar") { const c = barCfg(), u = S.gymU, w = +(b.dataset.w || b.dataset.v);
+      if (a === "gymN") { const n = c.inv[u][w] ?? null, v = +b.dataset.d < 0 ? (n == null ? 5 : Math.max(0, n - 1)) : n == null ? null : n >= MAX_PAIRS ? null : n + 1; if (v == null) delete c.inv[u][w]; else c.inv[u][w] = v; }
+      else if (a === "gymDel") { c.extra[u] = c.extra[u].filter(x => x !== w); delete c.inv[u][w]; }
+      else { const on = c.bars[u].includes(w); if (on && c.bars[u].length === 1) return toast("Keep at least one bar"); c.bars[u] = on ? c.bars[u].filter(x => x !== w) : BARS[u].filter(x => x === w || c.bars[u].includes(x)); }
+      setBarCfg(c); gymSheet(u); redrawPlates(); }
+    else if (a === "shareBar") { b.disabled = true; const t = b.innerHTML; b.innerHTML = '<span class="spin"></span> Making picture…'; try { await shareBar(); } finally { if (b.isConnected) { b.disabled = false; b.innerHTML = t; } } }
+  } catch (er) { fail(er); }
+});
+async function shareBar() {
+  const c = barCfg(), r = S.pmMode === "rev" ? revBar(c) : loadBar(S.pcKg, c); if (!r) return;
+  await shareImage(await barCard(r), `WhiteLight-${fmtP(r.made)}${r.u}.png`);
+}
 
 // Rest timer: starts after a set is logged
 function startRest(secs) {
@@ -1333,10 +1714,8 @@ function stopRest() { if (S.rest) clearInterval(S.rest.iv); S.rest = null; $("re
 
 // PR card for Instagram stories, drawn on a 1080x1920 canvas
 async function prCard(s) {
-  const c = document.createElement("canvas"); c.width = 1080; c.height = 1920; const g = c.getContext("2d");
   try { await document.fonts?.ready; } catch (e) {}
-  const F = (wt, px) => `${wt} ${px}px Inter, system-ui, -apple-system, "Segoe UI", sans-serif`;
-  const bg = g.createRadialGradient(540, 340, 40, 540, 340, 1300); bg.addColorStop(0, "#2a2a33"); bg.addColorStop(0.45, "#121216"); bg.addColorStop(1, "#08080a"); g.fillStyle = bg; g.fillRect(0, 0, 1080, 1920);
+  const { c, g } = storyCanvas(), F = FNT;
   for (const x of [404, 540, 676]) { const gl = g.createRadialGradient(x, 156, 20, x, 156, 140); gl.addColorStop(0, "rgba(255,255,255,.5)"); gl.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gl; g.beginPath(); g.arc(x, 156, 140, 0, 7); g.fill(); g.fillStyle = "#fff"; g.beginPath(); g.arc(x, 156, 46, 0, 7); g.fill(); }
   const ctr = (t, y, font, col = "#fafafa", ls = 0) => { g.font = font; g.fillStyle = col; g.textAlign = "center"; try { g.letterSpacing = ls + "px"; } catch (e) {} g.fillText(t, 540, y); try { g.letterSpacing = "0px"; } catch (e) {} };
   const L = mainLift(s.lift), title = s.is_pr ? `NEW ${(L || s.lift).toUpperCase()} PR` : `${(L || s.lift).toUpperCase()} · GOOD LIFT`;
@@ -1347,11 +1726,10 @@ async function prCard(s) {
   g.textAlign = "left"; g.fillStyle = "#fafafa"; g.font = F(800, 300); g.fillText(big, x0, 760); g.fillStyle = "#a1a1aa"; g.font = F(800, 96); g.fillText(unitTxt, x0 + bw + 14, 760);
   ctr(u === "lb" ? kg(s.weight_kg) : lb(s.weight_kg), 850, F(600, 48), "#a1a1aa");
   // loaded bar
-  const r = loadBar(+s.weight_kg);
+  let r = loadBar(+s.weight_kg); if (r?.off) r = loadBar(+s.weight_kg, { ...barCfg(), inv: { kg: {}, lb: {} } }); // the card shows the real weight, even if this gym is short of plates
   g.fillStyle = "rgba(255,255,255,.04)"; g.strokeStyle = "rgba(255,255,255,.08)"; g.lineWidth = 2; const rr = (x, y, w, h, k) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, k) : g.rect(x, y, w, h); };
   rr(52, 920, 976, 400, 48); g.fill(); g.stroke();
-  if (r) { const img = new Image(); const svg = barSVG(r, { w: 976, h: 400, both: true }).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" font-family="Inter, system-ui, sans-serif" `).replace('width="100%" style="display:block"', 'width="976" height="400"');
-    await new Promise(res => { img.onload = res; img.onerror = res; img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg); }); try { g.drawImage(img, 52, 920, 976, 400); } catch (e) {}
+  if (r) { const img = await svgImage(barSVG(r, { w: 976, h: 400, both: true }), 976, 400); if (img) g.drawImage(img, 52, 920, 976, 400);
     ctr(`Each side: ${perSideText(r)}${r.col ? " + collar" : ""}`, 1384, F(700, 34), "#d4d4d8"); }
   // pills
   const e = e1rm(+s.weight_kg, +s.reps, s.rpe), pills = [`${s.reps} rep${s.reps > 1 ? "s" : ""}`, s.rpe != null ? `RPE ${+s.rpe}` : null, e && s.reps > 1 ? `e1RM ${u === "lb" ? r1(e * LB) + " lb" : r1(e) + " kg"}` : null].filter(Boolean);
@@ -1360,18 +1738,12 @@ async function prCard(s) {
   const team = S.membership?.teams?.name || S.team?.name || "";
   ctr(s.profiles?.full_name || S.me.full_name || "", 1630, F(800, 60));
   ctr([team, fmtD(s.performed_on) + " " + String(s.performed_on).slice(0, 4)].filter(Boolean).join(" · "), 1690, F(400, 34), "#a1a1aa");
-  // footer logo
-  g.strokeStyle = "#3a3a42"; g.fillStyle = "#0b0b0c"; g.lineWidth = 2; const lw = 108, lx = 540 - (lw + 18 + 210) / 2; rr(lx, 1770, lw, 40, 20); g.fill(); g.stroke(); g.fillStyle = "#fff"; for (const k of [0, 1, 2]) { g.beginPath(); g.arc(lx + 26 + k * 28, 1790, 10, 0, 7); g.fill(); }
-  g.textAlign = "left"; g.font = F(800, 44); g.fillStyle = "#fafafa"; g.fillText("WhiteLight", lx + lw + 18, 1806);
+  footerLogo(g, rr);
   ctr("Logged and reviewed on WhiteLight", 1866, F(500, 28), "#71717a");
   return new Promise(res => c.toBlob(res, "image/png"));
 }
 async function sharePR(id) {
-  const s = await loadSet(id); const blob = await prCard(s); if (!blob) throw new Error("Couldn't make the card");
-  const name = `WhiteLight-${(mainLift(s.lift) || "lift").toLowerCase()}-${s.performed_on}.png`, file = new File([blob], name, { type: "image/png" });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; } }
-  const url = URL.createObjectURL(blob);
-  open(`<h2 style="margin-top:4px">Your card</h2><img src="${url}" alt="PR card" style="width:100%;border-radius:16px;border:1px solid var(--line)"><a class="btn full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:12px" href="${url}" download="${name}">Save image</a><p class="small dim" style="text-align:center">On iPhone, press and hold the picture and choose Save to Photos.</p>`);
+  const s = await loadSet(id); await shareImage(await prCard(s), `WhiteLight-${(mainLift(s.lift) || "lift").toLowerCase()}-${s.performed_on}.png`);
 }
 
 // Needs you: what the coach should look at first
@@ -1419,9 +1791,8 @@ document.addEventListener("click", async e => {
   try {
     if (a === "pcToggle") { S.pcOpen = !S.pcOpen; updateLogPlates(); }
     else if (a === "pcBar" || a === "pcCol" || a === "pcSys") { const c = barCfg();
-      if (a === "pcBar") c.bar = +b.dataset.v; else if (a === "pcCol") c.col = !c.col; else if (c.sys !== b.dataset.v) { c.sys = b.dataset.v; c.bar = c.sys === "lb" ? 45 : 20; c.col = c.sys === "kg"; }
+      if (a === "pcBar") { c.bar = +b.dataset.v; c.barU = b.dataset.u; } else if (a === "pcCol") c.col = !c.col; else c.sys = b.dataset.v;
       setBarCfg(c); redrawPlates(); }
-    else if (a === "plates") plateSheet();
     else if (a === "restAdj") { if (S.rest) { S.rest.end += +b.dataset.d * 1000; if (S.rest.end < Date.now()) S.rest.end = Date.now(); S.rest.done = false; } }
     else if (a === "restStop") stopRest();
     else if (a === "restLen") { const v = +b.dataset.v; lsSet("wl-rest", v); b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); toast(v ? "Rest timer set to " + fmtT(v) : "Rest timer off"); }
@@ -1441,6 +1812,7 @@ document.addEventListener("click", async e => {
     if (a === "authmode") rAuth(b.dataset.m);
     else if (a === "role") { S.signupRole = b.dataset.r; b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
       const ml = S.signupRole === "coach" ? 8 : 12, pw = $("aPass"), h = $("pwHint"); if (pw) pw.minLength = ml; if (h) h.textContent = `At least ${ml} characters.`; }
+    else if (a === "eye") { const i = $(b.dataset.for), on = i.type === "password"; i.type = on ? "text" : "password"; b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", on ? "Hide password" : "Show password"); }
     else if (a === "forgot") { const email = $("aEmail").value.trim(); if (!email) { $("aErr").textContent = "Type your email above first."; return; }
       const captchaToken = await captcha(); if (TURNSTILE_SITE && !captchaToken) { $("aErr").textContent = "Please complete the check above first."; return; }
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }); captchaReset(); if (error) throw error; $("aErr").textContent = ""; toast("Check your email for a reset link"); }
@@ -1450,11 +1822,12 @@ document.addEventListener("click", async e => {
       <label>Units for entering weights</label><div class="seg"><button data-act="setunit" data-u="kg" aria-pressed="${unit() === "kg"}">Kilograms (kg)</button><button data-act="setunit" data-u="lb" aria-pressed="${unit() === "lb"}">Pounds (lb)</button></div>
       <p class="small dim" style="margin:-6px 0 14px">Weights always show in both, kg first.</p>
       ${S.me.role === "athlete" ? `<label>Rest timer after logging a set</label><div class="seg">${[[0, "Off"], [120, "2:00"], [180, "3:00"], [300, "5:00"]].map(([v, l]) => `<button data-act="restLen" data-v="${v}" aria-pressed="${lsGet("wl-rest", 180) === v}">${l}</button>`).join("")}</div>` : ""}
-      <div class="grid2" style="margin-bottom:14px"><button class="btn ghost" data-act="plates">🏋️ Plate calculator</button><button class="btn ghost" data-act="exportCSV">⬇︎ Export sets (CSV)</button></div>
+      <button class="btn ghost full" style="margin-bottom:12px" data-act="exportCSV">⬇︎ Export sets (CSV)</button>
       <div class="list">${S.me.role === "coach" ? `<div class="small muted" style="text-align:center">🔐 Two-factor sign-in is on for your coach account</div>` : ""}${pushState() === "granted" ? `<div class="small muted" style="text-align:center">🔔 Notifications are on for this phone</div>` : `<button class="btn full" data-act="enablePush">🔔 Turn on notifications</button>`}<button class="btn ghost full" data-act="editprofile">Edit my details</button><button class="btn ghost full" data-act="refresh">Refresh</button>
       <button class="btn ghost full" data-act="signout">Sign out</button><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div><p class="small dim" style="text-align:center;margin:14px 0 0">WhiteLight v${APP_VERSION}</p>`);
     else if (a === "editprofile") profileForm();
     else if (a === "setunit") { const u = b.dataset.u; const { error } = await sb.from("profiles").update({ unit: u }).eq("id", S.me.id); if (error) throw error;
+      if (S.mx?.w && u !== unit()) { const k = toKg(num(S.mx.w)); S.me.unit = u; S.mx.w = k == null ? "" : fromKg(k); }
       S.me.unit = u; b.parentElement.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b)); toast("You'll enter weights in " + (u === "kg" ? "kilograms" : "pounds")); render(); }
     else if (a === "refresh") { close(); await boot(S.session); toast("Up to date"); }
     else if (a === "signout") { close(); await dropPush(); await sb.auth.signOut(); }
@@ -1469,6 +1842,7 @@ document.addEventListener("click", async e => {
       const { error } = await sb.rpc("delete_my_account"); if (error) throw error;
       close(); await sb.auth.signOut(); toast("Your account has been deleted"); }
     else if (a === "closeSheet") close();
+    else if (a === "atab") { S.athTab = b.dataset.t; S.meetLift = null; rAthlete(); window.scrollTo(0, 0); }
     else if (a === "ctab") { S.coachTab = b.dataset.t; S.athleteId = null; S.prog = null; S.revLifter = null; rCoach(); }
     else if (a === "toggleReviewed") { S.showReviewed = !S.showReviewed; rReview(); }
     else if (a === "athlete") { S.athleteId = b.dataset.id; rAthleteDetail(); window.scrollTo(0, 0); }
@@ -1479,11 +1853,8 @@ document.addEventListener("click", async e => {
     else if (a === "confirmRemove") { const { error } = await sb.from("team_members").delete().eq("team_id", S.team.id).eq("athlete_id", S.athleteId); if (error) throw error;
       close(); S.members = S.members.filter(x => x.athlete_id !== S.athleteId); S.athleteId = null; rAthletes(); toast("Removed"); }
     else if (a === "copyInvite") { try { await navigator.clipboard.writeText(inviteLink()); toast("Invite link copied"); } catch (er) { open(`<h2 style="margin-top:4px">Copy this link</h2><textarea readonly style="min-height:90px">${esc(inviteLink())}</textarea><button class="btn full" style="margin-top:10px" data-act="closeSheet">Done</button>`); } }
-    else if (a === "renameTeam") { open(`<h2 style="margin-top:4px">Rename team</h2><form id="rf"><input id="rN" value="${esc(S.team.name)}" aria-label="Team name"><button class="btn full" style="margin-top:12px">Save</button></form>`);
+    else if (a === "renameTeam") { open(`<h2 style="margin-top:4px">Rename team</h2><form id="rf"><input id="rN" value="${esc(S.team.name)}" maxlength="80" aria-label="Team name"><button class="btn full" style="margin-top:12px">Save</button></form>`);
       $("rf").onsubmit = async ev => { ev.preventDefault(); const name = $("rN").value.trim(); if (!name) return; const { error } = await sb.from("teams").update({ name }).eq("id", S.team.id); if (error) return fail(error); S.team.name = name; close(); rTeam(); }; }
-    else if (a === "play") { b.disabled = true; b.innerHTML = '<span class="spin"></span> Loading video…';
-      const { data, error } = await sb.storage.from("clips").createSignedUrl(b.dataset.path, 3600); if (error) throw error;
-      $("v-" + b.dataset.id).innerHTML = `<video src="${esc(data.signedUrl)}" controls playsinline autoplay preload="metadata"></video>`; }
     else if (a === "verdict") { const v = b.dataset.v || null; b.disabled = true;
       const { data: pr, error } = await sb.rpc("review_set", { sid: b.dataset.id, v }); if (error) throw error;
       if (v) notify("verdict", b.dataset.id);
@@ -1497,8 +1868,8 @@ document.addEventListener("click", async e => {
         setTimeout(() => { card.style.transition = "opacity .3s"; card.style.opacity = "0"; setTimeout(() => card.remove(), 300); }, 1100);
       } else render(); }
     else if (a === "delset") { const id = b.dataset.id; open(`<h2 style="margin-top:4px">Delete this set?</h2><p class="muted">The set, its video and all feedback on it are removed for good.</p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDel" data-id="${id}">Delete</button></div>`); }
-    else if (a === "confirmDel") { const id = b.dataset.id; const { data: s } = await sb.from("sets").select("video_path").eq("id", id).single();
-      if (s?.video_path) await sb.storage.from("clips").remove([s.video_path]);
+    else if (a === "confirmDel") { const id = b.dataset.id; const { data: s } = await sb.from("sets").select("video_path, clips").eq("id", id).single();
+      const paths = s ? clipsOf(s).map(c => c.path) : []; if (paths.length) { const { error: re } = await sb.storage.from("clips").remove(paths); if (re) throw re; }
       await deleteSetMedia(id);
       const { error } = await sb.from("sets").delete().eq("id", id); if (error) throw error; close(); render(); toast("Set deleted"); }
   } catch (er) { fail(er); b.disabled = false; }
@@ -1507,7 +1878,7 @@ document.addEventListener("submit", async e => {
   const f = e.target.closest("[data-cform]"); if (!f) return; e.preventDefault();
   const input = f.querySelector("textarea,input"), body = input.value.trim(); if (!body) return;
   const btn = f.querySelector("button"); btn.disabled = true;
-  const { data: cm, error } = await sb.from("comments").insert({ set_id: f.dataset.cform, author_id: S.me.id, body, video_t: S.pinT ?? null }).select("id").single();
+  const { data: cm, error } = await sb.from("comments").insert({ set_id: f.dataset.cform, author_id: S.me.id, body, ...pinCols() }).select("id").single();
   btn.disabled = false; if (error) return fail(error);
   notify("comment", cm.id);
   input.value = ""; input.style.height = ""; S.pinT = null; pinChip(); S.dirty = true; S.threadN = -1; await refreshThread();
@@ -1516,11 +1887,11 @@ document.addEventListener("submit", async e => {
 document.addEventListener("keydown", e => { const c = e.target.closest?.("[data-open]"); if (c && e.target === c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openSet(c.dataset.open); } });
 document.addEventListener("input", e => { if (e.target.matches(".cform textarea")) { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 140) + "px"; } });
 $("fab").onclick = logSetForm;
-document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible" || !S.me) return; if ($("sheet").hidden) render(); else if (S.openSet) refreshThread(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible" || !S.me) return; if ($("mdBox")) return void meetSync(); if ($("pmOut")) return; if ($("sheet").hidden) render(); else if (S.openSet) refreshThread(); });
 
 sb.auth.onAuthStateChange((event, session) => {
-  if (event === "PASSWORD_RECOVERY") { open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf"><input id="npw" type="password" minlength="8" autocomplete="new-password" aria-label="New password" placeholder="New password (at least 8 characters)"><p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
-    $("npf").onsubmit = async ev => { ev.preventDefault(); if ($("npw").value.length < 8) { $("npErr").textContent = "Use at least 8 characters."; return; } const { error } = await sb.auth.updateUser({ password: $("npw").value }); if (error) { $("npErr").textContent = error.message; return; } close(); toast("Password updated"); }; return; }
+  if (event === "PASSWORD_RECOVERY") { const min = session?.user?.user_metadata?.role === "coach" ? 8 : 12; open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf">${pwField("npw", `minlength="${min}" autocomplete="new-password" aria-label="New password" placeholder="At least ${min} characters"`)}<p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
+    $("npf").onsubmit = async ev => { ev.preventDefault(); if ($("npw").value.length < min) { $("npErr").textContent = `Use at least ${min} characters.`; return; } const { error } = await sb.auth.updateUser({ password: $("npw").value }); if (error) { $("npErr").textContent = error.message; return; } close(); toast("Password updated"); }; return; }
   if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "INITIAL_SESSION") setTimeout(() => boot(session), 0);
 });
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

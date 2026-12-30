@@ -26,12 +26,14 @@ Deno.serve(async (req) => {
     const ath = [...new Set((mem || []).map((m: any) => m.athlete_id))];
     if (!ath.length) return json({ ok: true, deleted: 0 });
     const cutoff = new Date(Date.now() - 30 * 864e5).toISOString();
-    const { data: old } = await admin.from("sets").select("id, video_path").in("athlete_id", ath)
+    const { data: old } = await admin.from("sets").select("id, video_path, clips").in("athlete_id", ath)
       .not("video_path", "is", null).eq("starred", false).not("reviewed_at", "is", null).lt("reviewed_at", cutoff).limit(200);
     if (!old?.length) return json({ ok: true, deleted: 0 });
-    const { error: se } = await admin.storage.from("clips").remove(old.map((s: any) => s.video_path));
+    // every video of the entry (v1.99.3), up to 5 each
+    const paths = [...new Set(old.flatMap((s: any) => [s.video_path, ...(Array.isArray(s.clips) ? s.clips.map((c: any) => c?.path) : [])]).filter((p: any) => typeof p === "string"))] as string[];
+    const { error: se } = await admin.storage.from("clips").remove(paths);
     if (se) { console.error(se); return json({ error: "Storage error" }, 500); }
-    await admin.from("sets").update({ video_path: null, video_deleted: true }).in("id", old.map((s: any) => s.id));
+    await admin.from("sets").update({ video_path: null, clips: [], video_deleted: true }).in("id", old.map((s: any) => s.id));
     return json({ ok: true, deleted: old.length });
   } catch (e) { console.error(e); return json({ error: "Server error" }, 500); }
 });
