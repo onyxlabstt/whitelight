@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.4";
+const APP_VERSION = "1.99.6";
 const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -19,7 +19,7 @@ async function confirmJoin(code, as) {
   } catch (e) { return false; }
 }
 const TEAM_COLS = "id, coach_id, name, created_at, brand_color, logo_path, plan_limit, comp, license_tier, license_status, license_checked_at";
-// v1.98.1: invite and coach codes, licence key and billing email only come from the server, and only to coaches of the team
+// v1.98.1: invite and coach codes, licence key and subscription id only come from the server, and only to coaches of the team
 async function withCodes(t) { if (!t) return t; try { const { data } = await sb.rpc("team_codes", { tid: t.id }); const c = Array.isArray(data) ? data[0] : data; if (c) Object.assign(t, c); } catch (e) {} return t; }
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: (u, o = {}) => fetch(u, { ...o, cache: "no-store" }) } });
 const $ = id => document.getElementById(id);
@@ -67,7 +67,7 @@ const clearJoin = () => { try { localStorage.removeItem("wl-join"); } catch (e) 
 
 // ---------- AUTH ----------
 // a password box with a button to show what was typed (hidden again every time the screen opens)
-const pwField = (id, attrs) => `<div class="pw"><input id="${id}" type="password" ${attrs}><button type="button" data-act="eye" data-for="${id}" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button></div>`;
+const pwField = (id, attrs) => `<div class="pw"><input id="${id}" name="password" type="password" ${attrs}><button type="button" data-act="eye" data-for="${id}" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button></div>`;
 const cleanCode = c => String(c || "").replace(/[\s-]+/g, "").toUpperCase();
 const codeHTML = c => `<div class="code">${(String(c || "").match(/.{1,4}/g) || []).map(x => `<span>${esc(x)}</span>`).join("")}</div>`;
 // Bot protection (v1.98): Cloudflare Turnstile, only when a site key is set
@@ -78,6 +78,25 @@ function mountCaptcha() {
 }
 const captcha = async () => TURNSTILE_SITE ? S.cfTok || null : null;
 function captchaReset() { S.cfTok = null; try { window.turnstile && S.cf != null && window.turnstile.reset(S.cf); } catch (e) {} }
+// Age check (v1.99.6): WhiteLight is for 13 and over. The date of birth is checked here on the phone and never sent or saved;
+// the account only remembers that the check was passed.
+const MIN_AGE = 13;
+const dobField = `<label for="aDob">Date of birth</label><input id="aDob" type="date" autocomplete="bday" max="${today()}" required><p class="small dim" style="margin:4px 0 0">Only used to check your age. We don't save it.</p>`;
+function ageOf(v) { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(v || ""); if (!m) return null; const [ty, tm, td] = today().split("-").map(Number); const n = ty - m[1] - (tm < +m[2] || (tm === +m[2] && td < +m[3]) ? 1 : 0); return n >= 0 && n <= 120 ? n : null; }
+const TOO_YOUNG = "You can't use WhiteLight right now.";
+const ageBlocked = () => Date.now() - lsGet("wl-age", 0) < 864e5; // a "no" sticks for a day, so changing the date and trying again doesn't work
+function rAgeCheck(session) {
+  $("tabs").hidden = true; $("fab").hidden = true; $("topRight").innerHTML = "";
+  const no = ageBlocked();
+  $("main").innerHTML = `<div class="authhero">${bigLights(170)}</div><h1 style="text-align:center">${no ? "Sorry" : "One quick check"}</h1>
+    ${no ? `<div class="card"><p style="margin-top:0">${TOO_YOUNG}</p><p class="muted">You can delete your account and everything in it, or sign out.</p><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div>`
+      : `<form id="ageF" class="card" novalidate>${dobField}<p class="err" id="ageErr" aria-live="polite"></p><button class="btn full">Continue</button></form>`}
+    <p class="small dim" style="text-align:center;margin-top:16px"><a href="privacy.html" style="color:var(--ink)">Privacy policy</a> · <button class="link" data-act="signout" style="padding:0">Sign out</button></p>`;
+  if (!no) $("ageF").onsubmit = async e => { e.preventDefault(); const n = ageOf($("aDob").value); if (n == null) { $("ageErr").textContent = "Enter your date of birth."; return; }
+    if (n < MIN_AGE) { lsSet("wl-age", Date.now()); return rAgeCheck(session); }
+    const { data, error } = await sb.auth.updateUser({ data: { age_ok: true } }); if (error) { $("ageErr").textContent = error.message; return; }
+    boot({ ...session, user: { ...(data?.user || session.user), user_metadata: { ...session.user.user_metadata, age_ok: true } } }); };
+}
 function rAuth(mode = "in", msg = "") {
   $("fab").hidden = true; $("topRight").innerHTML = "";
   const code = pendingJoin();
@@ -90,16 +109,17 @@ function rAuth(mode = "in", msg = "") {
   ${code ? `<div class="card small" style="margin-bottom:12px">You've been invited to a team. Code <b>${esc(code)}</b> is saved and will be used after you sign in.</div>` : ""}
   <div class="seg"><button data-act="authmode" data-m="in" aria-pressed="${mode === "in"}">Sign in</button><button data-act="authmode" data-m="up" aria-pressed="${mode === "up"}">Create account</button></div>
   <form id="authForm" class="card" novalidate>
-    ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" autocomplete="name" required>
-    <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>` : ""}
-    <label for="aEmail">Email</label><input id="aEmail" type="email" autocomplete="email" required>
+    ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" maxlength="80" autocomplete="name" required>
+    <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>${dobField}` : ""}
+    <label for="aEmail">Email</label><input id="aEmail" name="username" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     <label for="aPass">Password</label>${pwField("aPass", `autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12)}" required`)}${mode === "up" ? `<p class="small dim" id="pwHint" style="margin:4px 0 0">At least ${S.signupRole === "coach" ? 8 : 12} characters.</p>` : ""}
     ${TURNSTILE_SITE ? `<div id="cfBox" style="margin-top:12px;min-height:65px"></div>` : ""}
     <p class="err" id="aErr" aria-live="polite">${esc(msg)}</p>
     <button class="btn full" id="aBtn">${mode === "in" ? "Sign in" : "Create account"}</button>
     ${mode === "in" ? `<button type="button" class="link" data-act="forgot">Forgot password?</button>` : ""}
   </form>
-  <p class="small dim" style="text-align:center;margin-top:16px">Are you a coach? <a href="coaches.html" style="color:var(--ink)">See what WhiteLight does for coaches</a></p>`;
+  <p class="small dim" style="text-align:center;margin-top:16px">Are you a coach? <a href="coaches.html" style="color:var(--ink)">See what WhiteLight does for coaches</a></p>
+  <p class="small dim" style="text-align:center;margin-top:0"><a href="privacy.html" style="color:var(--ink)">Privacy policy</a></p>`;
   if (TURNSTILE_SITE) mountCaptcha();
   $("authForm").onsubmit = async e => {
     e.preventDefault(); const email = $("aEmail").value.trim(), password = $("aPass").value, btn = $("aBtn");
@@ -112,7 +132,9 @@ function rAuth(mode = "in", msg = "") {
         const { error } = await sb.auth.signInWithPassword({ email, password, options: captchaToken ? { captchaToken } : undefined }); captchaReset(); if (error) throw error;
       } else {
         const name = $("aName").value.trim(); if (!name) throw new Error("Enter your name.");
-        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete" }, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }); captchaReset();
+        const age = ageOf($("aDob").value); if (age == null) throw new Error("Enter your date of birth.");
+        if (age < MIN_AGE) lsSet("wl-age", Date.now()); if (ageBlocked()) throw new Error(TOO_YOUNG);
+        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete", age_ok: true }, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }); captchaReset();
         if (error) throw error;
         if (!data.session) { rAuth("in", ""); $("main").insertAdjacentHTML("afterbegin", `<div class="card" style="margin-bottom:14px;border-color:#fff"><b>Check your email</b><p class="muted" style="margin:4px 0 0">We sent a link to ${esc(email)}. Tap it to confirm, then sign in here.</p></div>`); return; }
       }
@@ -248,6 +270,30 @@ async function shrinkVideo(file, onProg) {
     } catch (e) { finish(null); }
   });
 }
+// Phones write the place a video was filmed into the file. This blanks those notes (moov/udta/meta/uuid boxes) before upload; the picture and sound aren't touched.
+async function stripPlace(file) {
+  if (!/mp4|quicktime|m4v|3gpp/.test(file.type) && !/\.(mp4|mov|m4v|3gp)$/i.test(file.name || "")) return file;
+  const tag = (d, o) => String.fromCharCode(d.getUint8(o), d.getUint8(o + 1), d.getUint8(o + 2), d.getUint8(o + 3)), NOTE = ["udta", "meta", "uuid"];
+  const head = (d, o, left) => { let size = d.getUint32(o), h = 8; if (size === 1) { if (left < 16) return null; size = d.getUint32(o + 8) * 4294967296 + d.getUint32(o + 12); h = 16; } else if (size === 0) size = left; return size >= h && size <= left ? { size, h, t: tag(d, o + 4) } : null; };
+  const blank = (u8, o, b) => { u8.set([102, 114, 101, 101], o + 4); u8.fill(0, o + b.h, o + b.size); }; // rename to "free" and zero it, so nothing else in the file moves
+  const walk = (buf, from, to) => { const d = new DataView(buf), u8 = new Uint8Array(buf); for (let o = from; o + 8 <= to;) { const b = head(d, o, to - o); if (!b) return; if (NOTE.includes(b.t)) blank(u8, o, b); else if (b.t === "moov" || b.t === "trak") walk(buf, o + b.h, o + b.size); o += b.size; } };
+  const out = []; let changed = false;
+  for (let o = 0; o + 8 <= file.size;) {
+    const d = new DataView(await file.slice(o, o + 16).arrayBuffer()), b = head(d, 0, file.size - o); if (!b) return file;
+    if ((b.t === "moov" || NOTE.includes(b.t)) && b.size < 100 * 1048576) { const buf = await file.slice(o, o + b.size).arrayBuffer(); walk(buf, 0, b.size); out.push(buf); changed = true; } else out.push(file.slice(o, o + b.size));
+    o += b.size;
+  }
+  return changed ? new File(out, file.name || "clip.mp4", { type: file.type || "video/mp4" }) : file;
+}
+// Redraws a logo, which drops any photo data (place, phone, time) that came with it. Logos are public, so this matters.
+async function cleanLogo(file) {
+  const u = URL.createObjectURL(file); try {
+    const im = new Image(); await new Promise((ok, no) => { im.onload = ok; im.onerror = () => no(new Error("Couldn't read that image")); im.src = u; });
+    const k = Math.min(1, 512 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    const b = await new Promise(ok => c.toBlob(ok, "image/png")); if (!b) throw new Error("Couldn't read that image"); return b;
+  } finally { URL.revokeObjectURL(u); }
+}
 // Uploads straight to storage so we can show real progress.
 async function uploadClip(path, blob, onProg, bucket = "clips") {
   const { data: { session } } = await sb.auth.getSession();
@@ -292,6 +338,8 @@ async function boot(session) {
     const uid = session.user.id;
     let { data: me, error } = await sb.from("profiles").select("*").eq("id", uid).single(); if (error) throw error;
     S.me = me;
+    const ageOk = session.user.user_metadata?.age_ok === true; // accounts made before v1.99.6 are asked once
+    if (me.role !== "coach" && !ageOk) return rAgeCheck(session);
     if (me.role === "coach") {
       // Two-factor is required for coaches, and the database enforces it (aal2).
       // Make them enrol or enter their code before any team data is requested.
@@ -304,6 +352,7 @@ async function boot(session) {
         }
         S.has2FA = true;
       } catch (e) { return render2FAEnroll(); }
+      if (!ageOk) return rAgeCheck(session);
       let cj = null; try { cj = localStorage.getItem("wl-coachjoin"); } catch (e) {}
       if (cj && !(await confirmJoin(cj, "coach"))) { try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} }
       else if (cj) { const { data: cd, error: ce } = await sb.rpc("join_as_coach", { code: cj }); try { localStorage.removeItem("wl-coachjoin"); } catch (e) {} toast(ce ? ce.message : cd ? "Request sent. The head coach needs to approve you" : "That coach code doesn't match a team"); }
@@ -320,11 +369,29 @@ async function boot(session) {
       else if (code) { const { data: jd, error: je } = await sb.rpc("join_team", { code }); clearJoin(); if (je) toast(je.message); else toast(jd ? "You joined the team" : "That invite code doesn't match a team"); }
       const { data: mem, error: me2 } = await sb.from("team_members").select("*, teams(name, coach_id, brand_color, logo_path)").eq("athlete_id", uid).limit(1); if (me2) throw me2;
       S.membership = mem[0] || null;
-      if (S.membership) { const { data: c } = await sb.from("profiles").select("full_name").eq("id", S.membership.teams.coach_id).maybeSingle(); S.coachName = c?.full_name || "your coach"; }
+      // On a team but the team can't be read: the coach's plan doesn't cover this lifter right now.
+      S.uncovered = !!S.membership && !S.membership.teams;
+      if (S.membership) lifterPlanCheck();
+      if (S.membership?.teams) { const { data: c } = await sb.from("profiles").select("full_name").eq("id", S.membership.teams.coach_id).maybeSingle(); S.coachName = c?.full_name || "your coach"; }
     }
     render(); resyncPush();
     const qs = new URLSearchParams(location.search), dl = qs.get("set"); if (dl || qs.get("ann")) history.replaceState(null, "", location.pathname); if (dl) openSet(dl);
   } catch (e) { fail(e); $("main").innerHTML = `<div class="empty">Couldn't load your account.<br><button class="btn ghost" style="margin-top:12px" data-act="reload">Try again</button></div>`; }
+}
+// Once a day (or each time the paused screen opens) ask the server to re-check the team's plan with Gumroad.
+async function lifterPlanCheck() {
+  const k = "wl-lplan", off = S.uncovered; if (!off && lsGet(k, "") === today()) return; lsSet(k, today());
+  try { await sb.functions.invoke("license", { body: { action: "check" } }); if (!off) return;
+    const { data } = await sb.from("team_members").select("teams(name)").eq("athlete_id", S.me.id).limit(1); if (data?.[0]?.teams) boot(S.session); } catch (e) {}
+}
+function rUncovered() {
+  $("tabs").hidden = true; $("fab").hidden = true;
+  $("main").innerHTML = `<div class="card" style="text-align:center;margin-top:24px;padding:28px 20px"><div>${bigLights(72, "no")}</div>
+    <h1 style="margin:18px 0 8px;font-size:26px;text-transform:none">Ask your coach to upgrade their plan, as you aren't covered at the moment</h1>
+    <p class="muted" style="margin:0 0 18px">Your sets are still saved. You'll be back in as soon as your coach upgrades.</p>
+    <button class="btn full" data-act="reload">Check again</button>
+    <button class="btn ghost full" style="margin-top:10px" data-act="exportCSV">Export my sets</button>
+    <button class="link small" style="margin-top:16px" data-act="lifterLeave">Leave this team</button></div>`;
 }
 async function loadMembers() {
   const { data, error } = await sb.from("team_members").select("*, profiles(*)").eq("team_id", S.team.id); if (error) throw error;
@@ -507,6 +574,7 @@ async function renderProgress(athleteId, who) {
 
 // ---------- ATHLETE ----------
 async function rAthlete() {
+  if (S.uncovered) return rUncovered();
   const m = S.membership, me = S.me, t = S.athTab = S.athTab || "home";
   drawTabs([["home", "Home"], ["plates", "Plate Math"], ["meet", "Meet Prep"]], t, "atab"); $("fab").hidden = !m || t !== "home";
   if (t === "plates") { $("main").innerHTML = `<div id="cv"></div>`; return rPlates(); }
@@ -545,7 +613,7 @@ function logSetForm(pre) {
   let lift = pre.lift ? (LIFTS.includes(mainLift(pre.lift)) ? mainLift(pre.lift) : "Other") : "Squat", rpe = pre.rpe || 8, vids = [];
   open(`<h2 style="margin-top:4px">${pre.planRef ? "Log planned set" : "Log a set"}</h2><form id="lf" novalidate>
     <label>Lift</label><div class="chips" id="lLift">${[...LIFTS, "Other"].map(l => `<button type="button" class="chip" data-l="${l}" aria-pressed="${l === lift}">${l}</button>`).join("")}</div>
-    <input id="lOther" placeholder="Exercise name, e.g. Pause squat" ${lift === "Other" ? `value="${esc(pre.lift)}"` : "hidden"} style="margin-top:8px" aria-label="Exercise name">
+    <input id="lOther" maxlength="80" placeholder="Exercise name, e.g. Pause squat" ${lift === "Other" ? `value="${esc(pre.lift)}"` : "hidden"} style="margin-top:8px" aria-label="Exercise name">
     <div class="grid2"><div><label for="lW">Weight (${unit()})</label><input id="lW" inputmode="decimal" placeholder="${unit() === "lb" ? "440" : "200"}" value="${pre.w ? fromKg(pre.w) : ""}"><div class="small dim" id="lConv" style="margin-top:4px;min-height:18px"></div></div><div><label for="lR">Reps</label><input id="lR" inputmode="numeric" placeholder="3" value="${pre.reps || ""}"></div></div>
     <div id="lPlate"></div>
     <label>RPE</label><div class="chips" id="lRpe">${RPES.map(r => `<button type="button" class="chip" data-r="${r}" aria-pressed="${r === rpe}">${r}</button>`).join("")}</div>
@@ -553,7 +621,7 @@ function logSetForm(pre) {
     <div id="lVids"></div>
     <button type="button" class="vbtn" id="lVidBtn" style="margin-top:0"></button>
     <p class="small dim" style="margin:6px 0 0">Up to ${MAX_CLIPS} videos, 60 seconds each. Big ones are shrunk to 720p before upload.</p>
-    <label for="lN">Notes (optional)</label><textarea id="lN" placeholder="How did it feel? Anything for your coach?"></textarea>
+    <label for="lN">Notes (optional)</label><textarea id="lN" maxlength="2000" placeholder="How did it feel? Anything for your coach?"></textarea>
     <div class="grid2"><div><label for="lD">Date</label><input id="lD" type="date" value="${today()}"></div><div><label for="lS">Sets done</label><input id="lS" inputmode="numeric" placeholder="1" value="${pre.sets || ""}" aria-describedby="lSh"><div class="small dim" style="margin-top:4px">How many sets at this weight.</div></div></div>
     <div class="prog" id="lProg" hidden><div class="row sp small"><span id="lPT">Preparing…</span><span id="lPP"></span></div><div class="bar"><i id="lPB" style="width:0%"></i></div><div class="small dim" id="lPH" style="margin-top:4px"></div></div>
     <p class="err" id="lErr" aria-live="polite"></p>
@@ -593,12 +661,12 @@ function logSetForm(pre) {
         if (v.path) continue; // already uploaded before a failed try
         const file = v.file, of = list.length > 1 ? `Video ${n + 1} of ${list.length} · ` : "";
         setP(of + "Shrinking…", 0, "Keep WhiteLight open until it's done.");
-        const out = await shrinkVideo(file, f => setP(of + "Shrinking…", f, "Keep WhiteLight open until it's done."));
+        const small = await shrinkVideo(file, f => setP(of + "Shrinking…", f, "Keep WhiteLight open until it's done.")), same = small === file, out = await stripPlace(small);
         if (out.size > 50 * 1048576) throw new Error(`${list.length > 1 ? "Video " + (n + 1) : "This video"} is still over 50 MB after shrinking. Trim it shorter and try again.`);
-        const ext = out === file ? ((file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "mp4") : out.name.split(".").pop();
+        const ext = same ? ((file.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "mp4") : out.name.split(".").pop();
         const path = `${S.me.id}/${crypto.randomUUID()}.${ext}`, typed = out.type ? out : new Blob([out], { type: "video/mp4" });
         setP(of + "Uploading…", 0, "0 of " + mb(typed.size));
-        await uploadClip(path, typed, f => setP(of + "Uploading…", f, mb(typed.size * f) + " of " + mb(typed.size) + (out !== file ? " · shrunk from " + mb(file.size) : "")));
+        await uploadClip(path, typed, f => setP(of + "Uploading…", f, mb(typed.size * f) + " of " + mb(typed.size) + (!same ? " · shrunk from " + mb(file.size) : "")));
         v.path = path; setP(of + "Uploaded", 1, "");
       }
       const clips = list.map(v => ({ path: v.path, caption: v.caption.trim() || null }));
@@ -614,8 +682,8 @@ function logSetForm(pre) {
 function profileForm() {
   const me = S.me;
   open(`<h2 style="margin-top:4px">My details</h2><form id="pf">
-    <label for="pN">Name</label><input id="pN" value="${esc(me.full_name)}">
-    ${me.role === "athlete" ? `<label for="pWc">Weight class</label><input id="pWc" value="${esc(me.weight_class || "")}" placeholder="e.g. 93 kg">
+    <label for="pN">Name</label><input id="pN" maxlength="80" value="${esc(me.full_name)}">
+    ${me.role === "athlete" ? `<label for="pWc">Weight class</label><input id="pWc" maxlength="30" value="${esc(me.weight_class || "")}" placeholder="e.g. 93 kg">
     <div class="grid3"><div><label for="pS">Best squat (${unit()})</label><input id="pS" inputmode="decimal" value="${fromKg(me.best_squat)}"></div><div><label for="pB">Best bench (${unit()})</label><input id="pB" inputmode="decimal" value="${fromKg(me.best_bench)}"></div><div><label for="pD">Best deadlift (${unit()})</label><input id="pD" inputmode="decimal" value="${fromKg(me.best_deadlift)}"></div></div>
     <p class="small dim" style="margin:6px 0 0">Your bests also update automatically when your coach gives a heavier single on squat, bench or deadlift white lights.</p>
     <label>Division (for DOTS scores)</label><div class="seg" style="margin:0" id="pDiv"><button type="button" data-d="M" aria-pressed="${me.division === "M"}">Men's</button><button type="button" data-d="F" aria-pressed="${me.division === "F"}">Women's</button></div>
@@ -654,7 +722,7 @@ async function rCoach() {
   if (!S.team) {
     $("tabs").hidden = true;
     $("main").innerHTML = `<h1>Set up your team</h1><p class="muted">Create your team, then send the invite link to your lifters.</p>
-    <form class="card" id="tf"><label for="tN">Team name</label><input id="tN" placeholder="e.g. Iron Temple Powerlifting" required><p class="err" id="tErr" aria-live="polite"></p><button class="btn full">Create team</button></form>
+    <form class="card" id="tf"><label for="tN">Team name</label><input id="tN" maxlength="80" placeholder="e.g. Iron Temple Powerlifting" required><p class="err" id="tErr" aria-live="polite"></p><button class="btn full">Create team</button></form>
     <h2>Coaching with someone else?</h2><div class="card"><p class="small muted" style="margin-top:0">Ask the head coach for their coach code.</p><input id="jcCode" placeholder="Coach code" autocapitalize="characters" aria-label="Coach code"><p class="err" id="jcErr" aria-live="polite"></p><button class="btn ghost full" data-act="joinCoach">Join as a coach</button></div>`;
     $("tf").onsubmit = async e => { e.preventDefault(); const name = $("tN").value.trim(); if (!name) { $("tErr").textContent = "Give your team a name."; return; }
       const { data, error } = await sb.from("teams").insert({ coach_id: S.me.id, name }).select(TEAM_COLS).single(); if (data) await withCodes(data); if (error) { $("tErr").textContent = error.message; return; }
@@ -707,7 +775,9 @@ async function rReview() {
 }
 function payStatus(m) { if (!m.monthly_fee && !m.paid_until) return ["", ""]; if (!m.paid_until) return ["Not paid", "bad"]; const d = daysTo(m.paid_until); return d < 0 ? ["Overdue " + (-d) + "d", "bad"] : d <= 5 ? ["Due in " + d + "d", "warn"] : ["Paid to " + fmtD(m.paid_until), "ok"]; }
 function rAthletes() {
-  $("cv").innerHTML = `<h1>Lifters <span class="dim" style="font-size:20px">${S.members.length}${S.team.comp ? "" : " / " + (S.team.plan_limit || 3)}</span></h1>${teamFull() ? `<div class="nb" style="margin-bottom:12px;border-color:#5b2525"><div><b>Team full</b><div class="small muted">You're at your plan's limit. Upgrade in Team → Plan to add more lifters.</div></div><button class="btn" style="min-height:40px;padding:0 14px" data-act="ctab" data-t="team">Upgrade</button></div>` : ""}${billingSummary()}<div class="list">${S.members.length ? S.members.map(m => { const p = m.profiles || {}, [ps, pc] = payStatus(m), meet = m.meet_date ? daysTo(m.meet_date) : null;
+  const off = offPlan();
+  $("cv").innerHTML = `<h1>Lifters <span class="dim" style="font-size:20px">${S.members.length}${S.team.comp ? "" : " / " + (S.team.plan_limit || 3)}</span></h1>${off.size ? `<div class="nb" style="margin-bottom:12px;border-color:#5b2525"><div><b>${off.size} lifter${off.size > 1 ? "s" : ""} not on your current plan</b><div class="small muted">Your plan covers the ${S.team.plan_limit || 3} who joined first. The others can't use the team until ${S.isHead ? "you upgrade" : "the head coach upgrades"}.</div></div>${S.isHead ? `<button class="btn" style="min-height:40px;padding:0 14px;flex:none" data-act="ctab" data-t="team">Upgrade</button>` : ""}</div>` : teamFull() ? `<div class="nb" style="margin-bottom:12px;border-color:#5b2525"><div><b>Team full</b><div class="small muted">You're at your plan's limit. Upgrade in Team → Plan to add more lifters.</div></div><button class="btn" style="min-height:40px;padding:0 14px;flex:none" data-act="ctab" data-t="team">Upgrade</button></div>` : ""}${billingSummary()}<div class="list">${S.members.length ? S.members.map(m => { const p = m.profiles || {}, [ps, pc] = payStatus(m), meet = m.meet_date ? daysTo(m.meet_date) : null;
+    if (off.has(m.athlete_id)) return `<button class="item" data-act="athlete" data-id="${m.athlete_id}"><span class="row" style="gap:12px;min-width:0;opacity:.6">${avatar(p.full_name)}<b>${esc(p.full_name || "Lifter")}</b></span>${offPill}</button>`;
     const tot = [p.best_squat, p.best_bench, p.best_deadlift].every(v => v != null) ? +p.best_squat + +p.best_bench + +p.best_deadlift : null;
     return `<button class="item" data-act="athlete" data-id="${m.athlete_id}"><span class="row" style="gap:12px">${avatar(p.full_name)}<span><b>${esc(p.full_name || "Lifter")}</b><br><span class="small muted">${tot ? "Total " + both(tot) : "No bests yet"}${meet != null && meet >= 0 ? " · Meet in " + meet + "d" : ""}</span><span class="small trend" id="tr-${m.athlete_id}"></span></span></span>${ps ? `<span class="pill ${pc}">${ps}</span>` : ""}</button>`; }).join("") : `<div class="empty">No lifters yet. Share your invite link from the Team tab.</div>`}</div>`;
   if (S.members.length) Promise.all([loadHistory({ since: daysAgo(56) }), sb.from("meet_plans").select("athlete_id, data").in("athlete_id", S.members.map(m => m.athlete_id))]).then(([h, pr]) => { const all = h.concat((pr.data || []).flatMap(p => meetSets(p).map(x => ({ ...x, athlete_id: p.athlete_id })))).filter(x => String(x.performed_on) >= daysAgo(56)); for (const m of S.members) { const el = $("tr-" + m.athlete_id); if (!el) continue;
@@ -719,15 +789,20 @@ function rAthletes() {
 async function rAthleteDetail() {
   const m = S.members.find(x => x.athlete_id === S.athleteId); if (!m) { S.athleteId = null; return rAthletes(); }
   const p = m.profiles || {}, [ps, pc] = payStatus(m);
+  if (offPlan().has(m.athlete_id)) { $("cv").innerHTML = `<button class="link" data-act="backAthletes">‹ All lifters</button>
+    <div class="row" style="gap:12px;margin:8px 0 14px">${avatar(p.full_name)}<h1 style="margin:0">${esc(p.full_name || "Lifter")}</h1></div>
+    <div class="card">${offPill}<p style="margin:12px 0 0">Your plan covers the ${S.team.plan_limit || 3} lifters who joined first. ${esc((p.full_name || "This lifter").split(" ")[0])} can't log sets or see the team, and you can't see their training, until ${S.isHead ? "you upgrade" : "the head coach upgrades"} or another lifter leaves. Nothing has been deleted.</p>
+    ${S.isHead ? `<button class="btn full" style="margin-top:14px" data-act="ctab" data-t="team">Upgrade plan</button>` : ""}</div>
+    <button class="btn danger full" style="margin-top:20px" data-act="removeAthlete">Remove from team</button>`; return; }
   $("cv").innerHTML = `<button class="link" data-act="backAthletes">‹ All lifters</button>
     <div class="row" style="gap:12px;margin:8px 0 14px">${avatar(p.full_name)}<h1 style="margin:0">${esc(p.full_name || "Lifter")}</h1></div>
     <div class="grid3"><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Squat")}Squat</div><div class="v">${statV(p.best_squat)}</div></div><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Bench")}Bench</div><div class="v">${statV(p.best_bench)}</div></div><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Deadlift")}Deadlift</div><div class="v">${statV(p.best_deadlift)}</div></div></div>
     <form class="card" id="mf" style="margin-top:12px">
-      <div class="grid2"><div><label for="mMeet">Next meet</label><input id="mMeet" value="${esc(m.meet_name || "")}" placeholder="e.g. Nationals"></div><div><label for="mDate">Meet date</label><input id="mDate" type="date" value="${m.meet_date || ""}"></div></div>
-      <label for="mProg">Program link (Google Sheets)</label><input id="mProg" type="url" value="${esc(m.program_url || "")}" placeholder="https://docs.google.com/…">
+      <div class="grid2"><div><label for="mMeet">Next meet</label><input id="mMeet" maxlength="80" value="${esc(m.meet_name || "")}" placeholder="e.g. Nationals"></div><div><label for="mDate">Meet date</label><input id="mDate" type="date" value="${m.meet_date || ""}"></div></div>
+      <label for="mProg">Program link (Google Sheets)</label><input id="mProg" maxlength="1000" type="url" value="${esc(m.program_url || "")}" placeholder="https://docs.google.com/…">
       <div class="grid2"><div><label for="mFee">Monthly fee</label><input id="mFee" inputmode="decimal" value="${m.monthly_fee ?? ""}" placeholder="0"></div><div><label for="mPaid">Paid until</label><input id="mPaid" type="date" value="${m.paid_until || ""}"></div></div>
       <div class="row sp" style="margin-top:8px">${ps ? `<span class="pill ${pc}">${ps}</span>` : "<span></span>"}<button type="button" class="link small" data-act="paidMonth">Mark paid +1 month</button></div>
-      <label for="mNotes">Private notes</label><textarea id="mNotes" placeholder="Injuries, cues, goals… only you see these">${esc(m.coach_notes || "")}</textarea>
+      <label for="mNotes">Private notes</label><textarea id="mNotes" maxlength="5000" placeholder="Injuries, cues, goals… only you see these">${esc(m.coach_notes || "")}</textarea>
       <p class="err" id="mErr" aria-live="polite"></p><button class="btn full">Save</button></form>
     <h2>Progress</h2><div id="prog"><p class="muted"><span class="spin"></span></p></div>
     <h2>Meet prep</h2><button class="btn full" style="margin-bottom:10px" data-act="meetDay" data-id="${m.athlete_id}">Open meet day</button><div id="cPlan"><p class="muted"><span class="spin"></span></p></div><div id="bw" style="margin-top:10px"></div>
@@ -1252,7 +1327,7 @@ function itemForm(cb) {
   let lift = "Squat", mode = "rpe";
   open(`<h2 style="margin-top:4px">Add exercise</h2><form id="itf" novalidate>
     <label>Lift</label><div class="chips" id="iLift">${[...LIFTS, "Other"].map(l => `<button type="button" class="chip" data-l="${l}" aria-pressed="${l === lift}">${l}</button>`).join("")}</div>
-    <input id="iOther" placeholder="Exercise, e.g. Pause squat" hidden style="margin-top:8px" aria-label="Exercise name">
+    <input id="iOther" maxlength="80" placeholder="Exercise, e.g. Pause squat" hidden style="margin-top:8px" aria-label="Exercise name">
     <div class="grid2"><div><label for="iSets">Sets</label><input id="iSets" inputmode="numeric" value="3"></div><div><label for="iReps">Reps</label><input id="iReps" inputmode="numeric" value="3"></div></div>
     <label>Load by</label><div class="seg" style="margin:0"><button type="button" data-m="rpe" aria-pressed="true">RPE</button><button type="button" data-m="pct" aria-pressed="false">% of max</button></div>
     <label for="iVal" id="iValL">RPE</label><input id="iVal" inputmode="decimal" value="8">
@@ -1413,8 +1488,8 @@ document.addEventListener("change", async e => {
   const t = e.target;
   if (t.id === "logoIn" && t.files[0]) { const f = t.files[0]; if (f.size > 2 * 1048576) return toast("Logo must be under 2 MB");
     if (!/^image\/(png|jpeg|webp)$/.test(f.type)) return toast("Use a PNG, JPG or WebP image");
-    try { const path = `${S.team.id}/logo-${Date.now()}.${f.type.split("/")[1].replace("jpeg", "jpg")}`;
-      await uploadClip(path, f, () => {}, "brand"); const { error } = await sb.from("teams").update({ logo_path: path }).eq("id", S.team.id); if (error) throw error; S.team.logo_path = path; rTeam(); toast("Logo updated"); } catch (er) { fail(er); } }
+    try { const path = `${S.team.id}/logo-${Date.now()}.png`;
+      await uploadClip(path, await cleanLogo(f), () => {}, "brand"); const { error } = await sb.from("teams").update({ logo_path: path }).eq("id", S.team.id); if (error) throw error; S.team.logo_path = path; rTeam(); toast("Logo updated"); } catch (er) { fail(er); } }
 });
 document.addEventListener("submit", async e => {
   if (e.target.id === "bwf") { e.preventDefault(); const v = num($("bwIn").value); if (!(v > 20 && v < 400)) return toast("Enter your bodyweight in kg");
@@ -1429,6 +1504,13 @@ const BUY_URL = "https://onyxlab.gumroad.com/l/rymrw";
 const TIERS = [[10, 25], [25, 49], [50, 69], [100, 99]];
 const buyLink = () => `${BUY_URL}?wanted=true&team=${encodeURIComponent(S.team.id)}${S.session?.user?.email ? "&email=" + encodeURIComponent(S.session.user.email) : ""}`;
 async function refreshTeam() { if (!S.team) return; const { data } = await sb.from("teams").select(TEAM_COLS).eq("id", S.team.id).maybeSingle(); if (!data) return; await withCodes(data); const before = S.team.plan_limit; S.team = data; if ($("planCard")) $("planCard").innerHTML = planCardHTML(); if (data.plan_limit > before && S.waitingPay) { S.waitingPay = false; toast(`Plan unlocked: up to ${data.plan_limit} lifters`); } }
+// Opens the exact Gumroad page with the "Cancel membership" button; without a saved subscription id, their Gumroad library.
+const cancelLink = () => S.team?.gumroad_subscription_id ? `https://app.gumroad.com/subscriptions/${encodeURIComponent(S.team.gumroad_subscription_id)}/manage` : "https://app.gumroad.com/library";
+const paying = () => !!S.isHead && !!S.team?.license_key && ["active", "payment_failed"].includes(S.team.license_status);
+const cancelBtn = () => `<a class="btn ghost full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="${esc(cancelLink())}" target="_blank" rel="noopener" data-paylink="1">Cancel my plan</a>`;
+// Lifters past the plan's limit (joined last) are paused. The database decides this too; here it's for showing it.
+const offPlan = () => { if (!S.team || S.team.comp) return new Set(); return new Set([...S.members].sort((a, b) => (a.seq || 0) - (b.seq || 0)).slice(S.team.plan_limit || 3).map(m => m.athlete_id)); };
+const offPill = `<span class="pill bad">Not on current plan</span>`;
 const teamFull = () => S.team && !S.team.comp && S.members.length >= (S.team.plan_limit || 3);
 function planCardHTML() {
   const t = S.team; if (!t) return ""; const n = S.members.length, lim = t.plan_limit || 3;
@@ -1437,16 +1519,18 @@ function planCardHTML() {
   return `<div class="card"><div class="row sp"><b>${paid ? esc(t.license_tier || `Up to ${lim} lifters`) : "Free plan"}</b><span class="pill ${n >= lim ? "bad" : n >= lim - 1 ? "warn" : "ok"}">${n} / ${lim} lifters</span></div>
     <div class="bar" style="margin-top:10px"><i style="width:${pct}%"></i></div>
     ${t.extra_license_key && S.isHead ? `<p class="small bad" style="margin:8px 0 0"><b>You're paying for WhiteLight twice.</b> You have two active subscriptions. Cancel one in your Gumroad library (it shows under your purchases) so you're only charged once. Your team keeps the bigger plan either way.</p>` : ""}
-    ${st === "cancelling" ? `<p class="small warn" style="margin:8px 0 0">Your membership is cancelled and ends at the end of this billing month.</p>` : ""}
+    ${st === "cancelling" ? `<p class="small warn" style="margin:8px 0 0">Your membership is cancelled and ends at the end of this billing month.${n > 3 ? " After that only the 3 lifters who joined first are covered." : ""}</p>` : ""}
     ${st === "payment_failed" ? `<p class="small warn" style="margin:8px 0 0">Your last payment failed. Update your card on Gumroad to keep your plan.</p>` : ""}
-    ${st === "ended" || st === "invalid" ? `<p class="small bad" style="margin:8px 0 0">Your paid plan has ended, so the team is back to 3 lifters. Lifters already on the team stay, but nobody new can join.</p>` : ""}
+    ${st === "ended" || st === "invalid" ? `<p class="small bad" style="margin:8px 0 0">Your paid plan has ended, so the team is back to 3 lifters.</p>` : ""}
+    ${n > lim ? `<p class="small bad" style="margin:8px 0 0"><b>${n - lim} lifter${n - lim > 1 ? "s aren't" : " isn't"} on your current plan.</b> They can't use the team until you upgrade. The ${lim} who joined first are covered.</p>` : ""}
     ${S.isHead ? `${!paid || n >= lim - 1 ? `<div class="tiers">${TIERS.map(([l, p]) => `<div class="tier${l === lim ? " on" : ""}"><b>${l}</b><span class="small muted">lifters</span><span class="pr">$${p}<small>/mo</small></span></div>`).join("")}</div>
       <a class="btn full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="${buyLink()}" target="_blank" rel="noopener" data-paylink="1">${paid ? "Change plan on Gumroad" : "Upgrade on Gumroad"}</a>
       <p class="small muted" style="margin:8px 0 0">Your team unlocks by itself a few seconds after you pay. Come back to WhiteLight and it updates.</p>` : ""}
+      ${paying() ? `${cancelBtn()}<p class="small muted" style="margin:8px 0 0">Opens your membership on Gumroad. Tap Cancel membership there and you won't be charged again. Your team keeps the plan until the end of the month you already paid for. After that it covers the 3 lifters who joined first.</p>` : ""}
       <details class="lic" style="margin-top:10px"><summary class="small muted">Have a licence key instead?</summary>
       <form id="licF" class="row" style="gap:8px;margin-top:8px"><input id="licK" placeholder="${paid ? "Replace licence key" : "Paste your licence key"}" autocapitalize="characters" autocomplete="off" aria-label="Licence key"><button class="btn ghost" style="min-height:50px;padding:0 14px">Activate</button></form>
       <p class="err" id="licE" aria-live="polite"></p></details>
-      <p class="small dim" style="margin:4px 0 0">Free for a coach and 3 lifters. Billed monthly, cancel any time on Gumroad.</p>`
+      <p class="small dim" style="margin:4px 0 0">Free for a coach and 3 lifters. Paid plans renew every month until you cancel. Cancel any time.</p>`
     : `<p class="small muted" style="margin:8px 0 0">Only the head coach can change the plan.</p>`}</div>`;
 }
 async function maybeCheckPlan(force) {
@@ -1766,7 +1850,8 @@ async function needsYou(sets) {
       sb.from("bodyweights").select("athlete_id, on_date, kg").in("athlete_id", ids).gte("on_date", daysAgo(30)).order("on_date", { ascending: false }).limit(1000)]);
     const last = {}; for (const r of rec || []) if (!last[r.athlete_id] || r.performed_on > last[r.athlete_id]) last[r.athlete_id] = r.performed_on;
     const lbw = {}; for (const r of bws || []) if (!lbw[r.athlete_id] || r.on_date > lbw[r.athlete_id].on_date) lbw[r.athlete_id] = r;
-    for (const m of S.members) { const n = m.profiles?.full_name || "Lifter", l = last[m.athlete_id], gap = l ? -daysTo(l) : null;
+    const off = offPlan();
+    for (const m of S.members) { if (off.has(m.athlete_id)) continue; const n = m.profiles?.full_name || "Lifter", l = last[m.athlete_id], gap = l ? -daysTo(l) : null;
       if (gap == null || gap >= 7) items.push({ k: "quiet", t: esc(n), d: gap == null ? "No sets logged in 60 days" : `No sets for ${gap} days`, id: m.athlete_id, sev: gap == null || gap >= 14 ? "bad" : "warn" });
       const lim = classLimit(m.profiles?.weight_class), b = lbw[m.athlete_id];
       if (lim && b && +b.kg > lim) { const md = m.meet_date ? daysTo(m.meet_date) : null; items.push({ k: "bw", t: esc(n), d: `${r1(+b.kg)} kg, ${r1(+b.kg - lim)} over ${esc(m.profiles.weight_class)}${md != null && md >= 0 ? ` · meet in ${md} days` : ""}`, id: m.athlete_id, sev: md != null && md >= 0 && md <= 21 ? "bad" : "warn" }); }
@@ -1827,13 +1912,15 @@ document.addEventListener("click", async e => {
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }); captchaReset(); if (error) throw error; $("aErr").textContent = ""; toast("Check your email for a reset link"); }
     else if (a === "setup2fa") render2FAEnroll();
     else if (a === "reload") boot(S.session);
+    else if (a === "lifterLeave") open(`<h2 style="margin-top:4px">Leave this team?</h2><p class="muted">Your sets stay yours. You can join another coach with their team code. To come back to this team you'd need its code again.</p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="lifterLeaveYes">Leave</button></div>`);
+    else if (a === "lifterLeaveYes") { const { error } = await sb.from("team_members").delete().eq("athlete_id", S.me.id); if (error) throw error; close(); await boot(S.session); }
     else if (a === "menu") open(`<h2 style="margin-top:4px">${esc(S.me.full_name)}</h2><p class="muted" style="margin-top:-4px">${esc(S.session.user.email)} · ${S.me.role === "coach" ? "Coach" : "Lifter"}</p>
       <label>Units for entering weights</label><div class="seg"><button data-act="setunit" data-u="kg" aria-pressed="${unit() === "kg"}">Kilograms (kg)</button><button data-act="setunit" data-u="lb" aria-pressed="${unit() === "lb"}">Pounds (lb)</button></div>
       <p class="small dim" style="margin:-6px 0 14px">Weights always show in both, kg first.</p>
       ${S.me.role === "athlete" ? `<label>Rest timer after logging a set</label><div class="seg">${[[0, "Off"], [120, "2:00"], [180, "3:00"], [300, "5:00"]].map(([v, l]) => `<button data-act="restLen" data-v="${v}" aria-pressed="${lsGet("wl-rest", 180) === v}">${l}</button>`).join("")}</div>` : ""}
       <button class="btn ghost full" style="margin-bottom:12px" data-act="exportCSV">⬇︎ Export sets (CSV)</button>
       <div class="list">${S.me.role === "coach" ? `<div class="small muted" style="text-align:center">🔐 Two-factor sign-in is on for your coach account</div>` : ""}${pushState() === "granted" ? `<div class="small muted" style="text-align:center">🔔 Notifications are on for this phone</div>` : `<button class="btn full" data-act="enablePush">🔔 Turn on notifications</button>`}<button class="btn ghost full" data-act="editprofile">Edit my details</button><button class="btn ghost full" data-act="refresh">Refresh</button>
-      <button class="btn ghost full" data-act="signout">Sign out</button><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div><p class="small dim" style="text-align:center;margin:14px 0 0">WhiteLight v${APP_VERSION}</p>`);
+      <button class="btn ghost full" data-act="signout">Sign out</button><button class="btn danger full" data-act="deleteAcct">Delete my account</button></div><p class="small dim" style="text-align:center;margin:14px 0 0"><a href="privacy.html" style="color:var(--ink)">Privacy policy</a> · <a href="licences.html" style="color:var(--ink)">Licences</a></p><p class="small dim" style="text-align:center;margin:6px 0 0">WhiteLight v${APP_VERSION}</p>`);
     else if (a === "editprofile") profileForm();
     else if (a === "setunit") { const u = b.dataset.u; const { error } = await sb.from("profiles").update({ unit: u }).eq("id", S.me.id); if (error) throw error;
       if (S.mx?.w && u !== unit()) { const k = toKg(num(S.mx.w)); S.me.unit = u; S.mx.w = k == null ? "" : fromKg(k); }
@@ -1843,12 +1930,15 @@ document.addEventListener("click", async e => {
     else if (a === "enablePush") { close(); await enablePush(); }
     else if (a === "plift") { S.plift = b.dataset.l; if (S.hist && $("prog")) $("prog").innerHTML = progressHTML(S.hist.sets, S.hist.who); }
     else if (a === "hideNbar") { try { localStorage.setItem("wl-nbar-hide", "1"); } catch (er) {} updateNotifBar(); }
-    else if (a === "deleteAcct") open(`<h2 style="margin-top:4px">Delete your account?</h2><p class="muted">This permanently deletes your account, your sets, videos, comments, voice notes and drawings${S.me.role === "coach" ? ", and your team" : ""}. It can't be undone.</p><label for="delC">Type DELETE to confirm</label><input id="delC" autocapitalize="characters"><p class="err" id="delErr" aria-live="polite"></p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDeleteAcct">Delete forever</button></div>`);
+    else if (a === "deleteAcct") open(`<h2 style="margin-top:4px">Delete your account?</h2><p class="muted">This permanently deletes your account, your sets, videos, comments, voice notes and drawings${S.me.role === "coach" ? ", and your team" : ""}. It can't be undone.</p>${S.isHead && S.team ? (paying() ? `<div class="card small" style="margin-bottom:12px;border-color:var(--bad)"><b>You still have a paid plan.</b> Deleting your account here does not stop Gumroad charging you. Cancel the plan first.${cancelBtn()}<label class="kchk" style="margin-top:10px"><input type="checkbox" id="delPaid"> I've cancelled my plan on Gumroad</label></div>` : `<p class="small muted">Ever paid for a plan? Check your <a href="https://app.gumroad.com/library" target="_blank" rel="noopener" style="color:var(--ink)">Gumroad library</a> too. Deleting your account here does not cancel a Gumroad membership.</p>`) : ""}<label for="delC">Type DELETE to confirm</label><input id="delC" autocapitalize="characters"><p class="err" id="delErr" aria-live="polite"></p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="confirmDeleteAcct">Delete forever</button></div>`);
     else if (a === "confirmDeleteAcct") { if ($("delC").value.trim().toUpperCase() !== "DELETE") { $("delErr").textContent = "Type DELETE to confirm."; return; }
+      if ($("delPaid") && !$("delPaid").checked) { $("delErr").textContent = "Cancel your plan on Gumroad first, then tick the box."; return; }
       b.disabled = true; b.innerHTML = '<span class="spin"></span>';
       await deleteSetMedia(); await emptyFolder("media", S.me.id); await emptyFolder("clips", S.me.id);
       if (S.isHead && S.team) await emptyFolder("brand", S.team.id);
       const { error } = await sb.rpc("delete_my_account"); if (error) throw error;
+      try { const reg = await navigator.serviceWorker?.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (er) {}
+      try { Object.keys(localStorage).filter(k => k.startsWith("wl-") && k !== "wl-age").forEach(k => localStorage.removeItem(k)); } catch (er) {}
       close(); await sb.auth.signOut(); toast("Your account has been deleted"); }
     else if (a === "closeSheet") close();
     else if (a === "atab") { S.athTab = b.dataset.t; S.meetLift = null; rAthlete(); window.scrollTo(0, 0); }
@@ -1899,7 +1989,7 @@ $("fab").onclick = logSetForm;
 document.addEventListener("visibilitychange", () => { if (document.visibilityState !== "visible" || !S.me) return; if ($("mdBox")) return void meetSync(); if ($("pmOut")) return; if ($("sheet").hidden) render(); else if (S.openSet) refreshThread(); });
 
 sb.auth.onAuthStateChange((event, session) => {
-  if (event === "PASSWORD_RECOVERY") { const min = session?.user?.user_metadata?.role === "coach" ? 8 : 12; open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf">${pwField("npw", `minlength="${min}" autocomplete="new-password" aria-label="New password" placeholder="At least ${min} characters"`)}<p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
+  if (event === "PASSWORD_RECOVERY") { const min = session?.user?.user_metadata?.role === "coach" ? 8 : 12; open(`<h2 style="margin-top:4px">Set a new password</h2><form id="npf"><input type="email" name="username" autocomplete="username" value="${esc(session?.user?.email || "")}" readonly tabindex="-1" aria-hidden="true" class="sr">${pwField("npw", `minlength="${min}" autocomplete="new-password" aria-label="New password" placeholder="At least ${min} characters"`)}<p class="err" id="npErr" aria-live="polite"></p><button class="btn full">Save password</button></form>`);
     $("npf").onsubmit = async ev => { ev.preventDefault(); if ($("npw").value.length < min) { $("npErr").textContent = `Use at least ${min} characters.`; return; } const { error } = await sb.auth.updateUser({ password: $("npw").value }); if (error) { $("npErr").textContent = error.message; return; } close(); toast("Password updated"); }; return; }
   if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "INITIAL_SESSION") setTimeout(() => boot(session), 0);
 });

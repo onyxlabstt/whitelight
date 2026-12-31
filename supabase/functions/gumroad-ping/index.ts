@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
     const live = checks.filter(c => c.active).sort((x, y) => (y.limit || 0) - (x.limit || 0) || (x.status === "active" ? -1 : 1));
     const main = live[0] || checks.find(c => c.k === useKey)!;
     const dup = live.filter(c => c.k !== main.k && c.status === "active" && main.status === "active")[0] || null;
-    const upd: any = { license_key: main.k, license_checked_at: new Date().toISOString(), license_status: main.status, billing_email: main.p.email || email || team.billing_email,
+    const upd: any = { license_key: main.k, license_checked_at: new Date().toISOString(), license_status: main.status,
       gumroad_subscription_id: main.p.subscription_id || (main.k === useKey ? sub : "") || team.gumroad_subscription_id, extra_license_key: dup ? dup.k : null };
     if (main.active && main.limit) { upd.plan_limit = main.limit; upd.license_tier = main.tier; } else if (!main.active) upd.plan_limit = FREE;
     const { error: ue } = await admin.from("teams").update(upd).eq("id", team.id);

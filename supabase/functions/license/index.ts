@@ -39,17 +39,28 @@ Deno.serve(async (req) => {
     const { data: { user: me } } = await user.auth.getUser(token);
     if (!me) return json({ error: "Not signed in" }, 401);
     const { action, key } = await req.json().catch(() => ({}));
-    const { data: team } = await admin.from("teams").select("*").eq("coach_id", me.id).maybeSingle();
+    let { data: team } = await admin.from("teams").select("*").eq("coach_id", me.id).maybeSingle(), member = false;
+    // A lifter's app may ask for the daily re-check too, so a plan can't be kept alive by a coach whose app never asks.
+    // They only learn that it ran: no plan details, and at most once an hour per team.
+    if (!team && action === "check") {
+      const { data: mem } = await admin.from("team_members").select("teams(*)").eq("athlete_id", me.id).limit(1).maybeSingle();
+      team = (mem as any)?.teams || null; member = !!team;
+      if (member && (team.comp || !team.license_key || Date.now() - Date.parse(team.license_checked_at || 0) < 36e5)) return json({ ok: true });
+    }
     if (!team) return json({ error: "Only the head coach can manage the plan." }, 403);
     // Managing the plan is a coach action, so it needs a two-factor (aal2) session.
-    if (jwtAal(token) !== "aal2") return json({ error: "Two-factor required" }, 403);
+    if (!member && jwtAal(token) !== "aal2") return json({ error: "Two-factor required" }, 403);
     const { data: sec } = await admin.from("app_secrets").select("name, value").in("name", ["gumroad_product_id", "gumroad_url"]);
     const S = Object.fromEntries((sec || []).map((x: any) => [x.name, x.value]));
-    const out = (t: any, extra = {}) => json({ ok: true, comp: t.comp, extra_license_key: t.extra_license_key || null, plan_limit: t.plan_limit, license_tier: t.license_tier, license_status: t.license_status, buy_url: S.gumroad_url, ...extra });
+    const out = (t: any, extra = {}) => member ? json({ ok: true }) : json({ ok: true, comp: t.comp, extra_license_key: t.extra_license_key || null, plan_limit: t.plan_limit, license_tier: t.license_tier, license_status: t.license_status, buy_url: S.gumroad_url, ...extra });
     if (team.comp) return out(team);
+    // Each call asks Gumroad, so cap them per person: 10 key tries or 30 re-checks an hour.
+    const trying = action === "activate", { data: under, error: re } = await admin.rpc("take_try", { p_user: me.id, p_kind: trying ? "licence_key" : "plan_check", p_max: trying ? 10 : 30, p_secs: 3600 });
+    if (re) throw re;
+    if (!under) return trying ? json({ ok: false, error: "Too many tries. Wait an hour and try again." }) : out(team);
 
     try {
-      if (action === "activate") {
+      if (trying) {
         const k = String(key || "").trim();
         if (!/^[A-Za-z0-9-]{10,80}$/.test(k)) return json({ ok: false, error: "That doesn't look like a licence key." });
         const { data: other } = await admin.from("teams").select("id").or(`license_key.eq.${k},extra_license_key.eq.${k}`).neq("id", team.id).limit(1).maybeSingle();
