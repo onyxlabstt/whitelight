@@ -109,7 +109,7 @@ function rAuth(mode = "in", msg = "") {
   ${code ? `<div class="card small" style="margin-bottom:12px">You've been invited to a team. Code <b>${esc(code)}</b> is saved and will be used after you sign in.</div>` : ""}
   <div class="seg"><button data-act="authmode" data-m="in" aria-pressed="${mode === "in"}">Sign in</button><button data-act="authmode" data-m="up" aria-pressed="${mode === "up"}">Create account</button></div>
   <form id="authForm" class="card" novalidate>
-    ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" autocomplete="name" required>
+    ${mode === "up" ? `<label for="aName">Your name</label><input id="aName" maxlength="80" autocomplete="name" required>
     <label>I am a…</label><div class="seg" style="margin:0"><button type="button" data-act="role" data-r="athlete" aria-pressed="${!S.signupRole || S.signupRole === "athlete"}">Lifter</button><button type="button" data-act="role" data-r="coach" aria-pressed="${S.signupRole === "coach"}">Coach</button></div>${dobField}` : ""}
     <label for="aEmail">Email</label><input id="aEmail" name="username" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     <label for="aPass">Password</label>${pwField("aPass", `autocomplete="${mode === "in" ? "current-password" : "new-password"}" minlength="${mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12)}" required`)}${mode === "up" ? `<p class="small dim" id="pwHint" style="margin:4px 0 0">At least ${S.signupRole === "coach" ? 8 : 12} characters.</p>` : ""}
@@ -594,7 +594,7 @@ function logSetForm(pre) {
   let lift = pre.lift ? (LIFTS.includes(mainLift(pre.lift)) ? mainLift(pre.lift) : "Other") : "Squat", rpe = pre.rpe || 8, vids = [];
   open(`<h2 style="margin-top:4px">${pre.planRef ? "Log planned set" : "Log a set"}</h2><form id="lf" novalidate>
     <label>Lift</label><div class="chips" id="lLift">${[...LIFTS, "Other"].map(l => `<button type="button" class="chip" data-l="${l}" aria-pressed="${l === lift}">${l}</button>`).join("")}</div>
-    <input id="lOther" placeholder="Exercise name, e.g. Pause squat" ${lift === "Other" ? `value="${esc(pre.lift)}"` : "hidden"} style="margin-top:8px" aria-label="Exercise name">
+    <input id="lOther" maxlength="80" placeholder="Exercise name, e.g. Pause squat" ${lift === "Other" ? `value="${esc(pre.lift)}"` : "hidden"} style="margin-top:8px" aria-label="Exercise name">
     <div class="grid2"><div><label for="lW">Weight (${unit()})</label><input id="lW" inputmode="decimal" placeholder="${unit() === "lb" ? "440" : "200"}" value="${pre.w ? fromKg(pre.w) : ""}"><div class="small dim" id="lConv" style="margin-top:4px;min-height:18px"></div></div><div><label for="lR">Reps</label><input id="lR" inputmode="numeric" placeholder="3" value="${pre.reps || ""}"></div></div>
     <div id="lPlate"></div>
     <label>RPE</label><div class="chips" id="lRpe">${RPES.map(r => `<button type="button" class="chip" data-r="${r}" aria-pressed="${r === rpe}">${r}</button>`).join("")}</div>
@@ -602,7 +602,7 @@ function logSetForm(pre) {
     <div id="lVids"></div>
     <button type="button" class="vbtn" id="lVidBtn" style="margin-top:0"></button>
     <p class="small dim" style="margin:6px 0 0">Up to ${MAX_CLIPS} videos, 60 seconds each. Big ones are shrunk to 720p before upload.</p>
-    <label for="lN">Notes (optional)</label><textarea id="lN" placeholder="How did it feel? Anything for your coach?"></textarea>
+    <label for="lN">Notes (optional)</label><textarea id="lN" maxlength="2000" placeholder="How did it feel? Anything for your coach?"></textarea>
     <div class="grid2"><div><label for="lD">Date</label><input id="lD" type="date" value="${today()}"></div><div><label for="lS">Sets done</label><input id="lS" inputmode="numeric" placeholder="1" value="${pre.sets || ""}" aria-describedby="lSh"><div class="small dim" style="margin-top:4px">How many sets at this weight.</div></div></div>
     <div class="prog" id="lProg" hidden><div class="row sp small"><span id="lPT">Preparing…</span><span id="lPP"></span></div><div class="bar"><i id="lPB" style="width:0%"></i></div><div class="small dim" id="lPH" style="margin-top:4px"></div></div>
     <p class="err" id="lErr" aria-live="polite"></p>
@@ -663,8 +663,8 @@ function logSetForm(pre) {
 function profileForm() {
   const me = S.me;
   open(`<h2 style="margin-top:4px">My details</h2><form id="pf">
-    <label for="pN">Name</label><input id="pN" value="${esc(me.full_name)}">
-    ${me.role === "athlete" ? `<label for="pWc">Weight class</label><input id="pWc" value="${esc(me.weight_class || "")}" placeholder="e.g. 93 kg">
+    <label for="pN">Name</label><input id="pN" maxlength="80" value="${esc(me.full_name)}">
+    ${me.role === "athlete" ? `<label for="pWc">Weight class</label><input id="pWc" maxlength="30" value="${esc(me.weight_class || "")}" placeholder="e.g. 93 kg">
     <div class="grid3"><div><label for="pS">Best squat (${unit()})</label><input id="pS" inputmode="decimal" value="${fromKg(me.best_squat)}"></div><div><label for="pB">Best bench (${unit()})</label><input id="pB" inputmode="decimal" value="${fromKg(me.best_bench)}"></div><div><label for="pD">Best deadlift (${unit()})</label><input id="pD" inputmode="decimal" value="${fromKg(me.best_deadlift)}"></div></div>
     <p class="small dim" style="margin:6px 0 0">Your bests also update automatically when your coach gives a heavier single on squat, bench or deadlift white lights.</p>
     <label>Division (for DOTS scores)</label><div class="seg" style="margin:0" id="pDiv"><button type="button" data-d="M" aria-pressed="${me.division === "M"}">Men's</button><button type="button" data-d="F" aria-pressed="${me.division === "F"}">Women's</button></div>
@@ -703,7 +703,7 @@ async function rCoach() {
   if (!S.team) {
     $("tabs").hidden = true;
     $("main").innerHTML = `<h1>Set up your team</h1><p class="muted">Create your team, then send the invite link to your lifters.</p>
-    <form class="card" id="tf"><label for="tN">Team name</label><input id="tN" placeholder="e.g. Iron Temple Powerlifting" required><p class="err" id="tErr" aria-live="polite"></p><button class="btn full">Create team</button></form>
+    <form class="card" id="tf"><label for="tN">Team name</label><input id="tN" maxlength="80" placeholder="e.g. Iron Temple Powerlifting" required><p class="err" id="tErr" aria-live="polite"></p><button class="btn full">Create team</button></form>
     <h2>Coaching with someone else?</h2><div class="card"><p class="small muted" style="margin-top:0">Ask the head coach for their coach code.</p><input id="jcCode" placeholder="Coach code" autocapitalize="characters" aria-label="Coach code"><p class="err" id="jcErr" aria-live="polite"></p><button class="btn ghost full" data-act="joinCoach">Join as a coach</button></div>`;
     $("tf").onsubmit = async e => { e.preventDefault(); const name = $("tN").value.trim(); if (!name) { $("tErr").textContent = "Give your team a name."; return; }
       const { data, error } = await sb.from("teams").insert({ coach_id: S.me.id, name }).select(TEAM_COLS).single(); if (data) await withCodes(data); if (error) { $("tErr").textContent = error.message; return; }
@@ -772,11 +772,11 @@ async function rAthleteDetail() {
     <div class="row" style="gap:12px;margin:8px 0 14px">${avatar(p.full_name)}<h1 style="margin:0">${esc(p.full_name || "Lifter")}</h1></div>
     <div class="grid3"><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Squat")}Squat</div><div class="v">${statV(p.best_squat)}</div></div><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Bench")}Bench</div><div class="v">${statV(p.best_bench)}</div></div><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Deadlift")}Deadlift</div><div class="v">${statV(p.best_deadlift)}</div></div></div>
     <form class="card" id="mf" style="margin-top:12px">
-      <div class="grid2"><div><label for="mMeet">Next meet</label><input id="mMeet" value="${esc(m.meet_name || "")}" placeholder="e.g. Nationals"></div><div><label for="mDate">Meet date</label><input id="mDate" type="date" value="${m.meet_date || ""}"></div></div>
-      <label for="mProg">Program link (Google Sheets)</label><input id="mProg" type="url" value="${esc(m.program_url || "")}" placeholder="https://docs.google.com/…">
+      <div class="grid2"><div><label for="mMeet">Next meet</label><input id="mMeet" maxlength="80" value="${esc(m.meet_name || "")}" placeholder="e.g. Nationals"></div><div><label for="mDate">Meet date</label><input id="mDate" type="date" value="${m.meet_date || ""}"></div></div>
+      <label for="mProg">Program link (Google Sheets)</label><input id="mProg" maxlength="1000" type="url" value="${esc(m.program_url || "")}" placeholder="https://docs.google.com/…">
       <div class="grid2"><div><label for="mFee">Monthly fee</label><input id="mFee" inputmode="decimal" value="${m.monthly_fee ?? ""}" placeholder="0"></div><div><label for="mPaid">Paid until</label><input id="mPaid" type="date" value="${m.paid_until || ""}"></div></div>
       <div class="row sp" style="margin-top:8px">${ps ? `<span class="pill ${pc}">${ps}</span>` : "<span></span>"}<button type="button" class="link small" data-act="paidMonth">Mark paid +1 month</button></div>
-      <label for="mNotes">Private notes</label><textarea id="mNotes" placeholder="Injuries, cues, goals… only you see these">${esc(m.coach_notes || "")}</textarea>
+      <label for="mNotes">Private notes</label><textarea id="mNotes" maxlength="5000" placeholder="Injuries, cues, goals… only you see these">${esc(m.coach_notes || "")}</textarea>
       <p class="err" id="mErr" aria-live="polite"></p><button class="btn full">Save</button></form>
     <h2>Progress</h2><div id="prog"><p class="muted"><span class="spin"></span></p></div>
     <h2>Meet prep</h2><button class="btn full" style="margin-bottom:10px" data-act="meetDay" data-id="${m.athlete_id}">Open meet day</button><div id="cPlan"><p class="muted"><span class="spin"></span></p></div><div id="bw" style="margin-top:10px"></div>
@@ -1301,7 +1301,7 @@ function itemForm(cb) {
   let lift = "Squat", mode = "rpe";
   open(`<h2 style="margin-top:4px">Add exercise</h2><form id="itf" novalidate>
     <label>Lift</label><div class="chips" id="iLift">${[...LIFTS, "Other"].map(l => `<button type="button" class="chip" data-l="${l}" aria-pressed="${l === lift}">${l}</button>`).join("")}</div>
-    <input id="iOther" placeholder="Exercise, e.g. Pause squat" hidden style="margin-top:8px" aria-label="Exercise name">
+    <input id="iOther" maxlength="80" placeholder="Exercise, e.g. Pause squat" hidden style="margin-top:8px" aria-label="Exercise name">
     <div class="grid2"><div><label for="iSets">Sets</label><input id="iSets" inputmode="numeric" value="3"></div><div><label for="iReps">Reps</label><input id="iReps" inputmode="numeric" value="3"></div></div>
     <label>Load by</label><div class="seg" style="margin:0"><button type="button" data-m="rpe" aria-pressed="true">RPE</button><button type="button" data-m="pct" aria-pressed="false">% of max</button></div>
     <label for="iVal" id="iValL">RPE</label><input id="iVal" inputmode="decimal" value="8">

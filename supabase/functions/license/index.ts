@@ -47,9 +47,13 @@ Deno.serve(async (req) => {
     const S = Object.fromEntries((sec || []).map((x: any) => [x.name, x.value]));
     const out = (t: any, extra = {}) => json({ ok: true, comp: t.comp, extra_license_key: t.extra_license_key || null, plan_limit: t.plan_limit, license_tier: t.license_tier, license_status: t.license_status, buy_url: S.gumroad_url, ...extra });
     if (team.comp) return out(team);
+    // Each call asks Gumroad, so cap them per person: 10 key tries or 30 re-checks an hour.
+    const trying = action === "activate", { data: under, error: re } = await admin.rpc("take_try", { p_user: me.id, p_kind: trying ? "licence_key" : "plan_check", p_max: trying ? 10 : 30, p_secs: 3600 });
+    if (re) throw re;
+    if (!under) return trying ? json({ ok: false, error: "Too many tries. Wait an hour and try again." }) : out(team);
 
     try {
-      if (action === "activate") {
+      if (trying) {
         const k = String(key || "").trim();
         if (!/^[A-Za-z0-9-]{10,80}$/.test(k)) return json({ ok: false, error: "That doesn't look like a licence key." });
         const { data: other } = await admin.from("teams").select("id").or(`license_key.eq.${k},extra_license_key.eq.${k}`).neq("id", team.id).limit(1).maybeSingle();
