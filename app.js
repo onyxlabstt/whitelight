@@ -2,8 +2,8 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.6";
-const TURNSTILE_SITE = ""; // Cloudflare Turnstile site key. Leave empty until CAPTCHA is turned on in Supabase.
+const APP_VERSION = "1.99.7";
+const TURNSTILE_SITE = "0x4AAAAAAHKeiKKEXF3HFjZw"; // Cloudflare Turnstile site key (public). It must be here before CAPTCHA is turned on in Supabase, or nobody can sign in.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
 
@@ -70,14 +70,29 @@ const clearJoin = () => { try { localStorage.removeItem("wl-join"); } catch (e) 
 const pwField = (id, attrs) => `<div class="pw"><input id="${id}" name="password" type="password" ${attrs}><button type="button" data-act="eye" data-for="${id}" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="sl" d="M4 4l16 16"/></svg></button></div>`;
 const cleanCode = c => String(c || "").replace(/[\s-]+/g, "").toUpperCase();
 const codeHTML = c => `<div class="code">${(String(c || "").match(/.{1,4}/g) || []).map(x => `<span>${esc(x)}</span>`).join("")}</div>`;
-// Bot protection (v1.98): Cloudflare Turnstile, only when a site key is set
+// Bot protection: Cloudflare Turnstile, only when a site key is set. Supabase does the real checking, so if Cloudflare
+// can't load here we still send the request and let Supabase decide.
 function mountCaptcha() {
-  const go = () => { const el = $("cfBox"); if (!el || !window.turnstile) return; el.innerHTML = ""; S.cf = window.turnstile.render(el, { sitekey: TURNSTILE_SITE, theme: "dark", callback: t => { S.cfTok = t; }, "expired-callback": () => { S.cfTok = null; } }); };
+  S.cfTok = null; S.cf = null; S.cfFail = false;
+  const fail = () => { S.cfFail = true; };
+  const go = () => {
+    const el = $("cfBox"); if (!el) return; if (!window.turnstile) return fail(); el.innerHTML = "";
+    try { S.cf = window.turnstile.render(el, { sitekey: TURNSTILE_SITE, theme: "dark", size: el.clientWidth < 300 ? "compact" : "flexible",
+      callback: t => { S.cfTok = t; S.cfFail = false; }, "expired-callback": () => { S.cfTok = null; }, "error-callback": () => { S.cfTok = null; fail(); return true; } }); } catch (e) { fail(); }
+  };
   if (window.turnstile) return go();
-  if (!document.getElementById("cfjs")) { const sc = document.createElement("script"); sc.id = "cfjs"; sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; sc.async = true; sc.onload = go; document.head.appendChild(sc); } else setTimeout(go, 500);
+  document.getElementById("cfjs")?.remove();
+  const sc = document.createElement("script"); sc.id = "cfjs"; sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; sc.async = true; sc.onload = go; sc.onerror = fail; document.head.appendChild(sc);
 }
-const captcha = async () => TURNSTILE_SITE ? S.cfTok || null : null;
-function captchaReset() { S.cfTok = null; try { window.turnstile && S.cf != null && window.turnstile.reset(S.cf); } catch (e) {} }
+// The check usually passes by itself in a second or two, so wait for it instead of complaining (a saved password can be faster).
+async function captcha() {
+  if (!TURNSTILE_SITE) return null;
+  for (let i = 0; i < 40 && !S.cfTok && !S.cfFail; i++) await new Promise(r => setTimeout(r, 200));
+  if (!S.cfTok && !S.cfFail) throw new Error("Finish the check above, then try again.");
+  return S.cfTok;
+}
+function captchaReset() { S.cfTok = null; try { if (window.turnstile && S.cf != null) { S.cfFail = false; window.turnstile.reset(S.cf); } } catch (e) {} }
+const authErr = (err, or) => /captcha/i.test(err?.message || "") ? "The security check didn't go through. Check your connection, turn off any ad blocker for this page and try again." : err?.message || or;
 // Age check (v1.99.6): WhiteLight is for 13 and over. The date of birth is checked here on the phone and never sent or saved;
 // the account only remembers that the check was passed.
 const MIN_AGE = 13;
@@ -125,20 +140,20 @@ function rAuth(mode = "in", msg = "") {
     e.preventDefault(); const email = $("aEmail").value.trim(), password = $("aPass").value, btn = $("aBtn");
     const minLen = mode === "in" ? 6 : (S.signupRole === "coach" ? 8 : 12);
     if (!email || password.length < minLen) { $("aErr").textContent = `Enter your email and a password of at least ${minLen} characters.`; return; }
-    const captchaToken = await captcha(); if (TURNSTILE_SITE && !captchaToken) { $("aErr").textContent = "Please complete the check above."; return; }
-    btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+    $("aErr").textContent = ""; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
     try {
+      const captchaToken = await captcha();
       if (mode === "in") {
-        const { error } = await sb.auth.signInWithPassword({ email, password, options: captchaToken ? { captchaToken } : undefined }); captchaReset(); if (error) throw error;
+        const { error } = await sb.auth.signInWithPassword({ email, password, options: captchaToken ? { captchaToken } : undefined }); if (error) throw error;
       } else {
         const name = $("aName").value.trim(); if (!name) throw new Error("Enter your name.");
         const age = ageOf($("aDob").value); if (age == null) throw new Error("Enter your date of birth.");
         if (age < MIN_AGE) lsSet("wl-age", Date.now()); if (ageBlocked()) throw new Error(TOO_YOUNG);
-        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete", age_ok: true }, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } }); captchaReset();
+        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name, role: S.signupRole || "athlete", age_ok: true }, emailRedirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) } });
         if (error) throw error;
         if (!data.session) { rAuth("in", ""); $("main").insertAdjacentHTML("afterbegin", `<div class="card" style="margin-bottom:14px;border-color:#fff"><b>Check your email</b><p class="muted" style="margin:4px 0 0">We sent a link to ${esc(email)}. Tap it to confirm, then sign in here.</p></div>`); return; }
       }
-    } catch (err) { captchaReset(); $("aErr").textContent = err.message || "Couldn't sign in."; btn.disabled = false; btn.textContent = mode === "in" ? "Sign in" : "Create account"; }
+    } catch (err) { captchaReset(); $("aErr").textContent = authErr(err, "Couldn't sign in."); btn.disabled = false; btn.textContent = mode === "in" ? "Sign in" : "Create account"; }
   };
 }
 
@@ -1908,8 +1923,8 @@ document.addEventListener("click", async e => {
       const ml = S.signupRole === "coach" ? 8 : 12, pw = $("aPass"), h = $("pwHint"); if (pw) pw.minLength = ml; if (h) h.textContent = `At least ${ml} characters.`; }
     else if (a === "eye") { const i = $(b.dataset.for), on = i.type === "password"; i.type = on ? "text" : "password"; b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", on ? "Hide password" : "Show password"); }
     else if (a === "forgot") { const email = $("aEmail").value.trim(); if (!email) { $("aErr").textContent = "Type your email above first."; return; }
-      const captchaToken = await captcha(); if (TURNSTILE_SITE && !captchaToken) { $("aErr").textContent = "Please complete the check above first."; return; }
-      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }); captchaReset(); if (error) throw error; $("aErr").textContent = ""; toast("Check your email for a reset link"); }
+      let captchaToken; try { captchaToken = await captcha(); } catch (e) { $("aErr").textContent = e.message; return; }
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }); captchaReset(); if (error) { $("aErr").textContent = authErr(error, "Couldn't send the link."); return; } $("aErr").textContent = ""; toast("Check your email for a reset link"); }
     else if (a === "setup2fa") render2FAEnroll();
     else if (a === "reload") boot(S.session);
     else if (a === "lifterLeave") open(`<h2 style="margin-top:4px">Leave this team?</h2><p class="muted">Your sets stay yours. You can join another coach with their team code. To come back to this team you'd need its code again.</p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="lifterLeaveYes">Leave</button></div>`);
