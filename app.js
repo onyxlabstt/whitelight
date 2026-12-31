@@ -2,7 +2,7 @@ if (window.top !== window.self) { document.documentElement.style.display = "none
 // WhiteLight — coach & athlete app (Onyx Labs)
 // Supabase project config. The publishable key is safe to ship in an app; the database rules protect the data.
 const SUPABASE_URL = "https://wwehoyzeshhqvxjzuein.supabase.co";
-const APP_VERSION = "1.99.7";
+const APP_VERSION = "1.99.8";
 const TURNSTILE_SITE = "0x4AAAAAAHKeiKKEXF3HFjZw"; // Cloudflare Turnstile site key (public). It must be here before CAPTCHA is turned on in Supabase, or nobody can sign in.
 const VAPID_PUBLIC = "BJcAm6FytdEPnAI4aHjNMFf5SpUhOJ4kS4tWI6fz85FtL3E7WJMfF-MaBSwLiHKsoEYmHYPpuGFqzTGFRq2h0AQ";
 const SUPABASE_KEY = "sb_publishable_sHQ3NkCukCMy-lYh-U2rXA_LxqPm56v";
@@ -72,17 +72,25 @@ const cleanCode = c => String(c || "").replace(/[\s-]+/g, "").toUpperCase();
 const codeHTML = c => `<div class="code">${(String(c || "").match(/.{1,4}/g) || []).map(x => `<span>${esc(x)}</span>`).join("")}</div>`;
 // Bot protection: Cloudflare Turnstile, only when a site key is set. Supabase does the real checking, so if Cloudflare
 // can't load here we still send the request and let Supabase decide.
-function mountCaptcha() {
-  S.cfTok = null; S.cf = null; S.cfFail = false;
-  const fail = () => { S.cfFail = true; };
-  const go = () => {
-    const el = $("cfBox"); if (!el) return; if (!window.turnstile) return fail(); el.innerHTML = "";
-    try { S.cf = window.turnstile.render(el, { sitekey: TURNSTILE_SITE, theme: "dark", size: el.clientWidth < 300 ? "compact" : "flexible",
-      callback: t => { S.cfTok = t; S.cfFail = false; }, "expired-callback": () => { S.cfTok = null; }, "error-callback": () => { S.cfTok = null; fail(); return true; } }); } catch (e) { fail(); }
-  };
-  if (window.turnstile) return go();
-  document.getElementById("cfjs")?.remove();
-  const sc = document.createElement("script"); sc.id = "cfjs"; sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; sc.async = true; sc.onload = go; sc.onerror = fail; document.head.appendChild(sc);
+let cfLoad = null, cfMount = 0;
+const loadCaptcha = () => cfLoad = cfLoad || new Promise((ok, no) => {
+  if (window.turnstile) return ok();
+  const sc = document.createElement("script"); sc.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; sc.async = true;
+  sc.onload = () => window.turnstile ? ok() : no(); sc.onerror = () => { sc.remove(); no(); }; document.head.appendChild(sc);
+}).catch(e => { cfLoad = null; throw e; }); // forget a failed load, so the next try starts fresh
+// The login screen can be drawn twice in a row (an expired saved sign-in does that). Only the newest draw gets a box,
+// always in a brand new element, because Cloudflare refuses to use the same one twice.
+async function mountCaptcha() {
+  const mine = ++cfMount; S.cfTok = null; S.cfFail = false;
+  try { if (window.turnstile && S.cf != null) window.turnstile.remove(S.cf); } catch (e) {} S.cf = null;
+  try {
+    await loadCaptcha(); const el = $("cfBox"); if (mine !== cfMount || !el) return;
+    const box = document.createElement("div"); el.replaceChildren(box);
+    S.cf = window.turnstile.render(box, { sitekey: TURNSTILE_SITE, theme: "dark", size: el.clientWidth < 300 ? "compact" : "flexible",
+      callback: t => { if (mine === cfMount) { S.cfTok = t; S.cfFail = false; } }, "expired-callback": () => { if (mine === cfMount) S.cfTok = null; },
+      "error-callback": () => { if (mine === cfMount) { S.cfTok = null; S.cfFail = true; } return true; } });
+    if (S.cf == null) S.cfFail = true;
+  } catch (e) { if (mine === cfMount) S.cfFail = true; }
 }
 // The check usually passes by itself in a second or two, so wait for it instead of complaining (a saved password can be faster).
 async function captcha() {
@@ -91,7 +99,12 @@ async function captcha() {
   if (!S.cfTok && !S.cfFail) throw new Error("Finish the check above, then try again.");
   return S.cfTok;
 }
-function captchaReset() { S.cfTok = null; try { if (window.turnstile && S.cf != null) { S.cfFail = false; window.turnstile.reset(S.cf); } } catch (e) {} }
+// Each check works once, so get a new one after every try. If the box is missing, put it back.
+function captchaReset() {
+  if (!TURNSTILE_SITE || !$("cfBox")) return;
+  if (!window.turnstile || S.cf == null || S.cfFail || !$("cfBox").firstElementChild?.childElementCount) return void mountCaptcha();
+  S.cfTok = null; try { window.turnstile.reset(S.cf); } catch (e) { mountCaptcha(); }
+}
 const authErr = (err, or) => /captcha/i.test(err?.message || "") ? "The security check didn't go through. Check your connection, turn off any ad blocker for this page and try again." : err?.message || or;
 // Age check (v1.99.6): WhiteLight is for 13 and over. The date of birth is checked here on the phone and never sent or saved;
 // the account only remembers that the check was passed.
