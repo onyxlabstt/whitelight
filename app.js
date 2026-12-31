@@ -369,11 +369,29 @@ async function boot(session) {
       else if (code) { const { data: jd, error: je } = await sb.rpc("join_team", { code }); clearJoin(); if (je) toast(je.message); else toast(jd ? "You joined the team" : "That invite code doesn't match a team"); }
       const { data: mem, error: me2 } = await sb.from("team_members").select("*, teams(name, coach_id, brand_color, logo_path)").eq("athlete_id", uid).limit(1); if (me2) throw me2;
       S.membership = mem[0] || null;
-      if (S.membership) { const { data: c } = await sb.from("profiles").select("full_name").eq("id", S.membership.teams.coach_id).maybeSingle(); S.coachName = c?.full_name || "your coach"; }
+      // On a team but the team can't be read: the coach's plan doesn't cover this lifter right now.
+      S.uncovered = !!S.membership && !S.membership.teams;
+      if (S.membership) lifterPlanCheck();
+      if (S.membership?.teams) { const { data: c } = await sb.from("profiles").select("full_name").eq("id", S.membership.teams.coach_id).maybeSingle(); S.coachName = c?.full_name || "your coach"; }
     }
     render(); resyncPush();
     const qs = new URLSearchParams(location.search), dl = qs.get("set"); if (dl || qs.get("ann")) history.replaceState(null, "", location.pathname); if (dl) openSet(dl);
   } catch (e) { fail(e); $("main").innerHTML = `<div class="empty">Couldn't load your account.<br><button class="btn ghost" style="margin-top:12px" data-act="reload">Try again</button></div>`; }
+}
+// Once a day (or each time the paused screen opens) ask the server to re-check the team's plan with Gumroad.
+async function lifterPlanCheck() {
+  const k = "wl-lplan", off = S.uncovered; if (!off && lsGet(k, "") === today()) return; lsSet(k, today());
+  try { await sb.functions.invoke("license", { body: { action: "check" } }); if (!off) return;
+    const { data } = await sb.from("team_members").select("teams(name)").eq("athlete_id", S.me.id).limit(1); if (data?.[0]?.teams) boot(S.session); } catch (e) {}
+}
+function rUncovered() {
+  $("tabs").hidden = true; $("fab").hidden = true;
+  $("main").innerHTML = `<div class="card" style="text-align:center;margin-top:24px;padding:28px 20px"><div>${bigLights(72, "no")}</div>
+    <h1 style="margin:18px 0 8px;font-size:26px;text-transform:none">Ask your coach to upgrade their plan, as you aren't covered at the moment</h1>
+    <p class="muted" style="margin:0 0 18px">Your sets are still saved. You'll be back in as soon as your coach upgrades.</p>
+    <button class="btn full" data-act="reload">Check again</button>
+    <button class="btn ghost full" style="margin-top:10px" data-act="exportCSV">Export my sets</button>
+    <button class="link small" style="margin-top:16px" data-act="lifterLeave">Leave this team</button></div>`;
 }
 async function loadMembers() {
   const { data, error } = await sb.from("team_members").select("*, profiles(*)").eq("team_id", S.team.id); if (error) throw error;
@@ -556,6 +574,7 @@ async function renderProgress(athleteId, who) {
 
 // ---------- ATHLETE ----------
 async function rAthlete() {
+  if (S.uncovered) return rUncovered();
   const m = S.membership, me = S.me, t = S.athTab = S.athTab || "home";
   drawTabs([["home", "Home"], ["plates", "Plate Math"], ["meet", "Meet Prep"]], t, "atab"); $("fab").hidden = !m || t !== "home";
   if (t === "plates") { $("main").innerHTML = `<div id="cv"></div>`; return rPlates(); }
@@ -756,7 +775,9 @@ async function rReview() {
 }
 function payStatus(m) { if (!m.monthly_fee && !m.paid_until) return ["", ""]; if (!m.paid_until) return ["Not paid", "bad"]; const d = daysTo(m.paid_until); return d < 0 ? ["Overdue " + (-d) + "d", "bad"] : d <= 5 ? ["Due in " + d + "d", "warn"] : ["Paid to " + fmtD(m.paid_until), "ok"]; }
 function rAthletes() {
-  $("cv").innerHTML = `<h1>Lifters <span class="dim" style="font-size:20px">${S.members.length}${S.team.comp ? "" : " / " + (S.team.plan_limit || 3)}</span></h1>${teamFull() ? `<div class="nb" style="margin-bottom:12px;border-color:#5b2525"><div><b>Team full</b><div class="small muted">You're at your plan's limit. Upgrade in Team → Plan to add more lifters.</div></div><button class="btn" style="min-height:40px;padding:0 14px" data-act="ctab" data-t="team">Upgrade</button></div>` : ""}${billingSummary()}<div class="list">${S.members.length ? S.members.map(m => { const p = m.profiles || {}, [ps, pc] = payStatus(m), meet = m.meet_date ? daysTo(m.meet_date) : null;
+  const off = offPlan();
+  $("cv").innerHTML = `<h1>Lifters <span class="dim" style="font-size:20px">${S.members.length}${S.team.comp ? "" : " / " + (S.team.plan_limit || 3)}</span></h1>${off.size ? `<div class="nb" style="margin-bottom:12px;border-color:#5b2525"><div><b>${off.size} lifter${off.size > 1 ? "s" : ""} not on your current plan</b><div class="small muted">Your plan covers the ${S.team.plan_limit || 3} who joined first. The others can't use the team until ${S.isHead ? "you upgrade" : "the head coach upgrades"}.</div></div>${S.isHead ? `<button class="btn" style="min-height:40px;padding:0 14px;flex:none" data-act="ctab" data-t="team">Upgrade</button>` : ""}</div>` : teamFull() ? `<div class="nb" style="margin-bottom:12px;border-color:#5b2525"><div><b>Team full</b><div class="small muted">You're at your plan's limit. Upgrade in Team → Plan to add more lifters.</div></div><button class="btn" style="min-height:40px;padding:0 14px;flex:none" data-act="ctab" data-t="team">Upgrade</button></div>` : ""}${billingSummary()}<div class="list">${S.members.length ? S.members.map(m => { const p = m.profiles || {}, [ps, pc] = payStatus(m), meet = m.meet_date ? daysTo(m.meet_date) : null;
+    if (off.has(m.athlete_id)) return `<button class="item" data-act="athlete" data-id="${m.athlete_id}"><span class="row" style="gap:12px;min-width:0;opacity:.6">${avatar(p.full_name)}<b>${esc(p.full_name || "Lifter")}</b></span>${offPill}</button>`;
     const tot = [p.best_squat, p.best_bench, p.best_deadlift].every(v => v != null) ? +p.best_squat + +p.best_bench + +p.best_deadlift : null;
     return `<button class="item" data-act="athlete" data-id="${m.athlete_id}"><span class="row" style="gap:12px">${avatar(p.full_name)}<span><b>${esc(p.full_name || "Lifter")}</b><br><span class="small muted">${tot ? "Total " + both(tot) : "No bests yet"}${meet != null && meet >= 0 ? " · Meet in " + meet + "d" : ""}</span><span class="small trend" id="tr-${m.athlete_id}"></span></span></span>${ps ? `<span class="pill ${pc}">${ps}</span>` : ""}</button>`; }).join("") : `<div class="empty">No lifters yet. Share your invite link from the Team tab.</div>`}</div>`;
   if (S.members.length) Promise.all([loadHistory({ since: daysAgo(56) }), sb.from("meet_plans").select("athlete_id, data").in("athlete_id", S.members.map(m => m.athlete_id))]).then(([h, pr]) => { const all = h.concat((pr.data || []).flatMap(p => meetSets(p).map(x => ({ ...x, athlete_id: p.athlete_id })))).filter(x => String(x.performed_on) >= daysAgo(56)); for (const m of S.members) { const el = $("tr-" + m.athlete_id); if (!el) continue;
@@ -768,6 +789,11 @@ function rAthletes() {
 async function rAthleteDetail() {
   const m = S.members.find(x => x.athlete_id === S.athleteId); if (!m) { S.athleteId = null; return rAthletes(); }
   const p = m.profiles || {}, [ps, pc] = payStatus(m);
+  if (offPlan().has(m.athlete_id)) { $("cv").innerHTML = `<button class="link" data-act="backAthletes">‹ All lifters</button>
+    <div class="row" style="gap:12px;margin:8px 0 14px">${avatar(p.full_name)}<h1 style="margin:0">${esc(p.full_name || "Lifter")}</h1></div>
+    <div class="card">${offPill}<p style="margin:12px 0 0">Your plan covers the ${S.team.plan_limit || 3} lifters who joined first. ${esc((p.full_name || "This lifter").split(" ")[0])} can't log sets or see the team, and you can't see their training, until ${S.isHead ? "you upgrade" : "the head coach upgrades"} or another lifter leaves. Nothing has been deleted.</p>
+    ${S.isHead ? `<button class="btn full" style="margin-top:14px" data-act="ctab" data-t="team">Upgrade plan</button>` : ""}</div>
+    <button class="btn danger full" style="margin-top:20px" data-act="removeAthlete">Remove from team</button>`; return; }
   $("cv").innerHTML = `<button class="link" data-act="backAthletes">‹ All lifters</button>
     <div class="row" style="gap:12px;margin:8px 0 14px">${avatar(p.full_name)}<h1 style="margin:0">${esc(p.full_name || "Lifter")}</h1></div>
     <div class="grid3"><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Squat")}Squat</div><div class="v">${statV(p.best_squat)}</div></div><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Bench")}Bench</div><div class="v">${statV(p.best_bench)}</div></div><div class="stat"><div class="l row" style="gap:6px">${liftBadge("Deadlift")}Deadlift</div><div class="v">${statV(p.best_deadlift)}</div></div></div>
@@ -1482,6 +1508,9 @@ async function refreshTeam() { if (!S.team) return; const { data } = await sb.fr
 const cancelLink = () => S.team?.gumroad_subscription_id ? `https://app.gumroad.com/subscriptions/${encodeURIComponent(S.team.gumroad_subscription_id)}/manage` : "https://app.gumroad.com/library";
 const paying = () => !!S.isHead && !!S.team?.license_key && ["active", "payment_failed"].includes(S.team.license_status);
 const cancelBtn = () => `<a class="btn ghost full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="${esc(cancelLink())}" target="_blank" rel="noopener" data-paylink="1">Cancel my plan</a>`;
+// Lifters past the plan's limit (joined last) are paused. The database decides this too; here it's for showing it.
+const offPlan = () => { if (!S.team || S.team.comp) return new Set(); return new Set([...S.members].sort((a, b) => (a.seq || 0) - (b.seq || 0)).slice(S.team.plan_limit || 3).map(m => m.athlete_id)); };
+const offPill = `<span class="pill bad">Not on current plan</span>`;
 const teamFull = () => S.team && !S.team.comp && S.members.length >= (S.team.plan_limit || 3);
 function planCardHTML() {
   const t = S.team; if (!t) return ""; const n = S.members.length, lim = t.plan_limit || 3;
@@ -1490,13 +1519,14 @@ function planCardHTML() {
   return `<div class="card"><div class="row sp"><b>${paid ? esc(t.license_tier || `Up to ${lim} lifters`) : "Free plan"}</b><span class="pill ${n >= lim ? "bad" : n >= lim - 1 ? "warn" : "ok"}">${n} / ${lim} lifters</span></div>
     <div class="bar" style="margin-top:10px"><i style="width:${pct}%"></i></div>
     ${t.extra_license_key && S.isHead ? `<p class="small bad" style="margin:8px 0 0"><b>You're paying for WhiteLight twice.</b> You have two active subscriptions. Cancel one in your Gumroad library (it shows under your purchases) so you're only charged once. Your team keeps the bigger plan either way.</p>` : ""}
-    ${st === "cancelling" ? `<p class="small warn" style="margin:8px 0 0">Your membership is cancelled and ends at the end of this billing month.</p>` : ""}
+    ${st === "cancelling" ? `<p class="small warn" style="margin:8px 0 0">Your membership is cancelled and ends at the end of this billing month.${n > 3 ? " After that only the 3 lifters who joined first are covered." : ""}</p>` : ""}
     ${st === "payment_failed" ? `<p class="small warn" style="margin:8px 0 0">Your last payment failed. Update your card on Gumroad to keep your plan.</p>` : ""}
-    ${st === "ended" || st === "invalid" ? `<p class="small bad" style="margin:8px 0 0">Your paid plan has ended, so the team is back to 3 lifters. Lifters already on the team stay, but nobody new can join.</p>` : ""}
+    ${st === "ended" || st === "invalid" ? `<p class="small bad" style="margin:8px 0 0">Your paid plan has ended, so the team is back to 3 lifters.</p>` : ""}
+    ${n > lim ? `<p class="small bad" style="margin:8px 0 0"><b>${n - lim} lifter${n - lim > 1 ? "s aren't" : " isn't"} on your current plan.</b> They can't use the team until you upgrade. The ${lim} who joined first are covered.</p>` : ""}
     ${S.isHead ? `${!paid || n >= lim - 1 ? `<div class="tiers">${TIERS.map(([l, p]) => `<div class="tier${l === lim ? " on" : ""}"><b>${l}</b><span class="small muted">lifters</span><span class="pr">$${p}<small>/mo</small></span></div>`).join("")}</div>
       <a class="btn full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="${buyLink()}" target="_blank" rel="noopener" data-paylink="1">${paid ? "Change plan on Gumroad" : "Upgrade on Gumroad"}</a>
       <p class="small muted" style="margin:8px 0 0">Your team unlocks by itself a few seconds after you pay. Come back to WhiteLight and it updates.</p>` : ""}
-      ${paying() ? `${cancelBtn()}<p class="small muted" style="margin:8px 0 0">Opens your membership on Gumroad. Tap Cancel membership there and you won't be charged again. Your team keeps the plan until the end of the month you already paid for.</p>` : ""}
+      ${paying() ? `${cancelBtn()}<p class="small muted" style="margin:8px 0 0">Opens your membership on Gumroad. Tap Cancel membership there and you won't be charged again. Your team keeps the plan until the end of the month you already paid for. After that it covers the 3 lifters who joined first.</p>` : ""}
       <details class="lic" style="margin-top:10px"><summary class="small muted">Have a licence key instead?</summary>
       <form id="licF" class="row" style="gap:8px;margin-top:8px"><input id="licK" placeholder="${paid ? "Replace licence key" : "Paste your licence key"}" autocapitalize="characters" autocomplete="off" aria-label="Licence key"><button class="btn ghost" style="min-height:50px;padding:0 14px">Activate</button></form>
       <p class="err" id="licE" aria-live="polite"></p></details>
@@ -1820,7 +1850,8 @@ async function needsYou(sets) {
       sb.from("bodyweights").select("athlete_id, on_date, kg").in("athlete_id", ids).gte("on_date", daysAgo(30)).order("on_date", { ascending: false }).limit(1000)]);
     const last = {}; for (const r of rec || []) if (!last[r.athlete_id] || r.performed_on > last[r.athlete_id]) last[r.athlete_id] = r.performed_on;
     const lbw = {}; for (const r of bws || []) if (!lbw[r.athlete_id] || r.on_date > lbw[r.athlete_id].on_date) lbw[r.athlete_id] = r;
-    for (const m of S.members) { const n = m.profiles?.full_name || "Lifter", l = last[m.athlete_id], gap = l ? -daysTo(l) : null;
+    const off = offPlan();
+    for (const m of S.members) { if (off.has(m.athlete_id)) continue; const n = m.profiles?.full_name || "Lifter", l = last[m.athlete_id], gap = l ? -daysTo(l) : null;
       if (gap == null || gap >= 7) items.push({ k: "quiet", t: esc(n), d: gap == null ? "No sets logged in 60 days" : `No sets for ${gap} days`, id: m.athlete_id, sev: gap == null || gap >= 14 ? "bad" : "warn" });
       const lim = classLimit(m.profiles?.weight_class), b = lbw[m.athlete_id];
       if (lim && b && +b.kg > lim) { const md = m.meet_date ? daysTo(m.meet_date) : null; items.push({ k: "bw", t: esc(n), d: `${r1(+b.kg)} kg, ${r1(+b.kg - lim)} over ${esc(m.profiles.weight_class)}${md != null && md >= 0 ? ` · meet in ${md} days` : ""}`, id: m.athlete_id, sev: md != null && md >= 0 && md <= 21 ? "bad" : "warn" }); }
@@ -1881,6 +1912,8 @@ document.addEventListener("click", async e => {
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname, ...(captchaToken ? { captchaToken } : {}) }); captchaReset(); if (error) throw error; $("aErr").textContent = ""; toast("Check your email for a reset link"); }
     else if (a === "setup2fa") render2FAEnroll();
     else if (a === "reload") boot(S.session);
+    else if (a === "lifterLeave") open(`<h2 style="margin-top:4px">Leave this team?</h2><p class="muted">Your sets stay yours. You can join another coach with their team code. To come back to this team you'd need its code again.</p><div class="grid2"><button class="btn ghost" data-act="closeSheet">Cancel</button><button class="btn danger" data-act="lifterLeaveYes">Leave</button></div>`);
+    else if (a === "lifterLeaveYes") { const { error } = await sb.from("team_members").delete().eq("athlete_id", S.me.id); if (error) throw error; close(); await boot(S.session); }
     else if (a === "menu") open(`<h2 style="margin-top:4px">${esc(S.me.full_name)}</h2><p class="muted" style="margin-top:-4px">${esc(S.session.user.email)} · ${S.me.role === "coach" ? "Coach" : "Lifter"}</p>
       <label>Units for entering weights</label><div class="seg"><button data-act="setunit" data-u="kg" aria-pressed="${unit() === "kg"}">Kilograms (kg)</button><button data-act="setunit" data-u="lb" aria-pressed="${unit() === "lb"}">Pounds (lb)</button></div>
       <p class="small dim" style="margin:-6px 0 14px">Weights always show in both, kg first.</p>

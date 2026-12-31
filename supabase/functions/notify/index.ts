@@ -39,8 +39,10 @@ Deno.serve(async (req) => {
 
     const { data: meP } = await admin.from("profiles").select("full_name").eq("id", me.id).single();
     const myName = meP?.full_name || "Someone";
+    const coveredIn = async (tid: string): Promise<string[]> => { const { data, error } = await admin.rpc("covered_lifters", { p_team: tid }); if (error) throw error; return data || []; };
     const coachesOf = async (athleteId: string) => {
-      const { data } = await admin.from("team_members").select("team_id, teams(coach_id)").eq("athlete_id", athleteId);
+      const { data: all } = await admin.from("team_members").select("team_id, teams(coach_id)").eq("athlete_id", athleteId);
+      const data: any[] = []; for (const r of all || []) if ((await coveredIn(r.team_id)).includes(athleteId)) data.push(r); // not on the plan: no notifications
       const heads = (data || []).map((r: any) => r.teams?.coach_id).filter(Boolean);
       const tids = (data || []).map((r: any) => r.team_id);
       const { data: asst } = tids.length ? await admin.from("team_coaches").select("coach_id").eq("approved", true).in("team_id", tids) : { data: [] };
@@ -54,9 +56,9 @@ Deno.serve(async (req) => {
       const { data: a } = await user.from("announcements").select("id, team_id, author_id, body").eq("id", id).single();
       if (!a || a.author_id !== me.id) return json({ error: "Not found" }, 404);
       const { data: t } = await admin.from("teams").select("name, coach_id").eq("id", a.team_id).single();
-      const { data: mem } = await admin.from("team_members").select("athlete_id").eq("team_id", a.team_id);
+      const mem = await coveredIn(a.team_id);
       const { data: asst } = await admin.from("team_coaches").select("coach_id").eq("approved", true).eq("team_id", a.team_id);
-      to = [t?.coach_id, ...(mem || []).map((r: any) => r.athlete_id), ...(asst || []).map((r: any) => r.coach_id)].filter((u) => u && u !== me.id);
+      to = [t?.coach_id, ...mem, ...(asst || []).map((r: any) => r.coach_id)].filter((u) => u && u !== me.id);
       title = `📣 ${t?.name || "Team"}`; body = `${myName}: ${String(a.body).slice(0, 170)}`;
       if (!(await once("announce"))) return json({ ok: true, sent: 0, repeat: true });
       const subsA = await admin.from("push_subs").select("endpoint, p256dh, auth").in("user_id", [...new Set(to)]);
